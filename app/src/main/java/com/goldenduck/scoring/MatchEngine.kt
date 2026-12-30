@@ -174,6 +174,16 @@ object MatchEngine {
             bowler.sixesConceded++
         }
 
+        // Handle Bowler Fours Conceded
+        val isFourConceded = when (ball.type) {
+            BallType.NORMAL -> ball.isBoundary && (ball.batRuns == 4 || ball.runs == 4) && ball.overthrowRuns == 0
+            BallType.NO_BALL -> ball.isBoundary && ball.batRuns == 4 && ball.overthrowRuns == 0
+            else -> false
+        }
+        if (isFourConceded) {
+            bowler.foursConceded++
+        }
+
         // Calculate Strike Rotation
         var newStrikerId: String? = strikerId
         var newNonStrikerId: String? = nonStrikerId

@@ -272,6 +272,7 @@ object GullySyncManager {
                                                         cloudMatch.commentaryJson = payload.cj
                                                         cloudMatch.pshipJson1 = payload.p1; cloudMatch.pshipJson2 = payload.p2
                                                         cloudMatch.fowJson1 = payload.f1; cloudMatch.fowJson2 = payload.f2
+                                                        cloudMatch.superOverSnapshot = payload.superOver
                                                         localDb.statsDao().deleteStatsByMatch(cloudMatch.id)
                                                         payload.stats?.forEach { s -> if (s != null) localDb.statsDao().insertStat(s) }
                                                     }
@@ -487,13 +488,15 @@ object GullySyncManager {
             val localWickets = localDb.statsDao().getGlobalTotalWickets(finalGlobalId) ?: 0
             val localMatches = localDb.statsDao().getGlobalTotalMatches(finalGlobalId)
 
-            // UPLOAD HD PHOTO TO SUPABASE & BUILD FALLBACK BASE64
-            if (player.photoUri.isNotEmpty() && !player.photoUri.startsWith("http")) {
+            // UPLOAD HD PHOTO TO SUPABASE & BUILD FALLBACK BASE64 (Only if not already uploaded)
+            if (player.photoUrl.isNullOrEmpty() && player.photoUri.isNotEmpty() && !player.photoUri.startsWith("http")) {
                 val supabaseUrl = PhotoUtils.uploadPlayerPhotoToSupabase(context, player.photoUri, player.id)
                 if (!supabaseUrl.isNullOrEmpty()) {
                     player.photoUrl = supabaseUrl
                 }
-                player.photoBase64 = PhotoUtils.pathToBase64(context, player.photoUri)
+                if (player.photoBase64.isNullOrEmpty()) {
+                    player.photoBase64 = PhotoUtils.pathToBase64(context, player.photoUri)
+                }
             } else if (player.photoUri.startsWith("http")) {
                 player.photoUrl = player.photoUri
             }
@@ -611,6 +614,7 @@ object GullySyncManager {
                         p.name = doc.getString("name") ?: "Unknown Player"
                         p.jerseyNumber = doc.getString("jersey") ?: "0"
                         p.photoBase64 = doc.getString("photoBase64")
+                        p.photoUrl = doc.getString("photoUrl") ?: ""
                         
                         // FIX: Better handling of originGully (No more "Global Network" placeholder)
                         p.originGully = doc.getString("originGully") ?: doc.getString("origin")
@@ -808,6 +812,7 @@ object GullySyncManager {
                 p1 = match.pshipJson1; p2 = match.pshipJson2
                 f1 = match.fowJson1; f2 = match.fowJson2
                 this.stats = stats
+                this.superOver = match.extractSuperOverSnapshot()
             }
             cloudCopy.compressedPayload = MatchCompressor.compressMatchData(payload)
 
@@ -890,34 +895,60 @@ object GullySyncManager {
             title = "Match Finished"
             body = match.result?.uppercase() ?: "COMPLETED"
         } else {
-            val isSecondInnings = match.secondInningsTeam != null
-            val i2BallsList = match.ballsJson2?.filterNotNull() ?: emptyList()
-            val i2Legal = i2BallsList.count { it.type == BallType.NORMAL || it.type == BallType.BYE || it.type == BallType.LEG_BYE }
-            
-            // Detect Innings Break: 2nd innings team is set, but no balls bowled yet
-            val isInningsBreak = isSecondInnings && i2Legal == 0
-            
-            if (isInningsBreak) {
-                val target = match.revisedTarget ?: (match.firstInningsRuns + 1)
-                val totalBalls = match.totalOvers * 6
-                title = "Live: Innings Break"
-                body = "Target: $target Runs in $totalBalls Balls for ${match.secondInningsTeam}"
-            } else if (isSecondInnings) {
-                val i2Overs = "${i2Legal / 6}.${i2Legal % 6}"
-                val target = match.revisedTarget ?: (match.firstInningsRuns + 1)
-                title = "Live: ${match.secondInningsTeam} - ${match.secondInningsRuns}/${match.secondInningsWickets} ($i2Overs/${match.totalOvers})"
-                body = "TARGET: $target Runs"
+            val so = match.extractSuperOverSnapshot()
+            if (so != null && so.isSuperOverActive) {
+                val activeSo = if (so.superOverInningsNumber == 2) {
+                    so.superOver2ndInnings ?: so.superOver1stInnings
+                } else {
+                    so.superOver1stInnings
+                }
+                val soLabel = when (so.superOverNumber) {
+                    1 -> "SUPER OVER"
+                    2 -> "2ND SUPER OVER"
+                    3 -> "3RD SUPER OVER"
+                    else -> "${so.superOverNumber}TH SUPER OVER"
+                }
+                val batTeam = activeSo?.battingTeam ?: so.battingTeam
+                val runs = activeSo?.totalRuns ?: 0
+                val wickets = activeSo?.totalWickets ?: 0
+                val legalBalls = activeSo?.legalBalls ?: 0
+                title = "Live [$soLabel]: $batTeam - $runs/$wickets (Ball $legalBalls/6)"
+                body = if (so.superOverInningsNumber == 2) {
+                    val target = activeSo?.target ?: so.superOverTarget ?: (so.superOver1stInningsRuns + 1)
+                    "TARGET: $target Runs"
+                } else {
+                    "1ST INNINGS"
+                }
             } else {
-                val i1BallsList = match.ballsJson1?.filterNotNull() ?: emptyList()
-                val i1Legal = i1BallsList.count { it.type == BallType.NORMAL || it.type == BallType.BYE || it.type == BallType.LEG_BYE }
-                val i1Overs = "${i1Legal / 6}.${i1Legal % 6}"
+                val isSecondInnings = match.secondInningsTeam != null
+                val i2BallsList = match.ballsJson2?.filterNotNull() ?: emptyList()
+                val i2Legal = i2BallsList.count { it.type == BallType.NORMAL || it.type == BallType.BYE || it.type == BallType.LEG_BYE }
                 
-                // Calculate PAR (Projected Score) based on Current Run Rate
-                val crr = if (i1Legal > 0) (match.firstInningsRuns.toDouble() / i1Legal) * 6.0 else 0.0
-                val projected = (crr * match.totalOvers).toInt()
+                // Detect Innings Break: 2nd innings team is set, but no balls bowled yet
+                val isInningsBreak = isSecondInnings && i2Legal == 0
                 
-                title = "Live: ${match.firstInningsTeam ?: match.teamAName} - ${match.firstInningsRuns}/${match.firstInningsWickets} ($i1Overs/${match.totalOvers})"
-                body = "PAR: $projected Runs"
+                if (isInningsBreak) {
+                    val target = match.revisedTarget ?: (match.firstInningsRuns + 1)
+                    val totalBalls = match.totalOvers * 6
+                    title = "Live: Innings Break"
+                    body = "Target: $target Runs in $totalBalls Balls for ${match.secondInningsTeam}"
+                } else if (isSecondInnings) {
+                    val i2Overs = "${i2Legal / 6}.${i2Legal % 6}"
+                    val target = match.revisedTarget ?: (match.firstInningsRuns + 1)
+                    title = "Live: ${match.secondInningsTeam} - ${match.secondInningsRuns}/${match.secondInningsWickets} ($i2Overs/${match.totalOvers})"
+                    body = "TARGET: $target Runs"
+                } else {
+                    val i1BallsList = match.ballsJson1?.filterNotNull() ?: emptyList()
+                    val i1Legal = i1BallsList.count { it.type == BallType.NORMAL || it.type == BallType.BYE || it.type == BallType.LEG_BYE }
+                    val i1Overs = "${i1Legal / 6}.${i1Legal % 6}"
+                    
+                    // Calculate PAR (Projected Score) based on Current Run Rate
+                    val crr = if (i1Legal > 0) (match.firstInningsRuns.toDouble() / i1Legal) * 6.0 else 0.0
+                    val projected = (crr * match.totalOvers).toInt()
+                    
+                    title = "Live: ${match.firstInningsTeam ?: match.teamAName} - ${match.firstInningsRuns}/${match.firstInningsWickets} ($i1Overs/${match.totalOvers})"
+                    body = "PAR: $projected Runs"
+                }
             }
         }
 

@@ -1,7 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<inset xmlns:android="http://schemas.android.com/apk/res/android"
-    android:drawable="@mipmap/ic_app_logo"
-    android:insetLeft="15%"
-    android:insetTop="15%"
-    android:insetRight="15%"
-    android:insetBottom="15%" />
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Pure black base so the insetted icon blends seamlessly inside the splash mask -->
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#FF000000" />
+        </shape>
+    </item>
+
+    <!-- Crisp 864x864 app icon inset 20% to sit comfortably inside the splash safe zone -->
+    <item>
+        <inset android:inset="20%">
+            <bitmap
+                android:gravity="fill"
+                android:src="@drawable/ic_splash_artwork" />
+        </inset>
+    </item>
+</layer-list>

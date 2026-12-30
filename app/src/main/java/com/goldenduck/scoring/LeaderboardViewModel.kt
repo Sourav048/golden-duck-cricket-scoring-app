@@ -32,11 +32,15 @@ class LeaderboardViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val ctx = getApplication<Application>()
+                PhotoUtils.syncAllPlayerPhotos(ctx)
                 RankingRegistry.refresh(ctx, null)
 
                 val gId = GullySyncManager.getCurrentGullyId(ctx) ?: "local"
                 db.statsDao().fixOrphanMatchStats()
                 db.statsDao().fixMismatchedGullyMatchStats()
+                if (type == "Most 4s Conceded") {
+                    StatsRecalculator.backfillFoursConcededSync(ctx)
+                }
 
                 val stats: List<PlayerTotalStat?>? = when (type) {
                     "Most Runs" -> db.statsDao().getMostRuns(gId)
@@ -56,6 +60,7 @@ class LeaderboardViewModel(application: Application) : AndroidViewModel(applicat
                     "Most 5 Wicket Hauls" -> db.statsDao().getMostFiveWicketHauls(gId)
                     "Most 3 Wicket Hauls" -> db.statsDao().getMostThreeWicketHauls(gId)
                     "Most 2 Wicket Hauls" -> db.statsDao().getMostTwoWicketHauls(gId)
+                    "Most 4s Conceded" -> db.statsDao().getMostFoursConceded(gId)
                     "Most 6s Conceded" -> db.statsDao().getMostSixesConceded(gId)
                     "Most Catches" -> db.statsDao().getMostCatches(gId)
                     "Most Stumpings" -> db.statsDao().getMostStumpings(gId)
@@ -67,6 +72,35 @@ class LeaderboardViewModel(application: Application) : AndroidViewModel(applicat
                 }
 
                 val finalStats: List<PlayerTotalStat> = stats?.filterNotNull() ?: emptyList()
+                val allDbPlayers = db.playerDao().getAllPlayers()?.filterNotNull() ?: emptyList()
+                for (stat in finalStats) {
+                    val pName = stat.playerName?.trim()
+                    if (pName.isNullOrEmpty()) continue
+
+                    val matching = allDbPlayers.filter {
+                        (stat.playerId != null && it.id == stat.playerId) ||
+                        it.name.trim().equals(pName, ignoreCase = true)
+                    }
+
+                    val best = matching.filter { p ->
+                        val uri = p.photoUri
+                        if (uri.isBlank()) false
+                        else {
+                            val clean = uri.removePrefix("file://")
+                            !clean.startsWith("/") || java.io.File(clean).exists()
+                        }
+                    }.maxByOrNull { p ->
+                        val clean = p.photoUri.removePrefix("file://")
+                        val f = java.io.File(clean)
+                        val fileMod = if (f.exists()) f.lastModified() else 0L
+                        maxOf(p.lastSyncedAt, fileMod)
+                    }
+
+                    if (best != null && !best.photoUri.isNullOrEmpty()) {
+                        stat.photoUri = best.photoUri
+                        stat.lastSyncedAt = best.lastSyncedAt
+                    }
+                }
                 _uiState.value = LeaderboardUiState.Success(finalStats, type)
             } catch (e: Exception) {
                 Log.e("LeaderboardViewModel", "Error loading leaderboard: ${e.message}", e)

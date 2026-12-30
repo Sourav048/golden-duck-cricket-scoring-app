@@ -155,6 +155,22 @@ class MatchEntity {
     var photoMap: Map<String?, String?>? = null
     var nameToIdMap: Map<String?, String?>? = null
 
+    @androidx.room.Ignore
+    @Transient
+    @get:com.google.firebase.firestore.Exclude
+    @set:com.google.firebase.firestore.Exclude
+    var superOverSnapshot: SuperOverSnapshot? = null
+
+    fun extractSuperOverSnapshot(): SuperOverSnapshot? {
+        superOverSnapshot?.let { return it }
+        val payloadStr = compressedPayload ?: return null
+        val parsed = MatchCompressor.decompressMatchData(payloadStr, MatchPayload::class.java)?.superOver
+        if (parsed != null) {
+            superOverSnapshot = parsed
+        }
+        return parsed
+    }
+
     init {} // REQUIRED FOR FIREBASE
 
     fun toMatch(): Match {
@@ -248,6 +264,25 @@ class MatchEntity {
         } else null
 
         m.restoreInnings(i1, i2)
+
+        val soSnap = extractSuperOverSnapshot()
+        if (soSnap != null) {
+            soSnap.superOver1stInnings?.recalculateState()
+            soSnap.superOver2ndInnings?.recalculateState()
+            soSnap.allSuperOverInningsHistory?.forEach { it.recalculateState() }
+            if (soSnap.isSuperOverActive) {
+                val activeSoInn = if (soSnap.superOverInningsNumber == 2) {
+                    soSnap.superOver2ndInnings ?: soSnap.superOver1stInnings
+                } else {
+                    soSnap.superOver1stInnings
+                }
+                if (activeSoInn != null) {
+                    m.currentInnings = activeSoInn
+                }
+            }
+            m.superOverSnapshot = soSnap
+        }
+
         return m
     }
 
@@ -344,6 +379,7 @@ class MatchEntity {
         copy.teamBNames = this.teamBNames
         copy.photoMap = this.photoMap
         copy.nameToIdMap = this.nameToIdMap
+        copy.superOverSnapshot = this.superOverSnapshot
 
         return copy
     }

@@ -6,6 +6,8 @@ build/
 # Local configuration
 /local.properties
 local.properties
+cloudflare-worker/wrangler.toml
+cloudflare-worker/.wrangler/
 
 # IntelliJ / Android Studio
 *.iml
@@ -45,6 +47,7 @@ captures/
 
 # Sensitive files
 Backup-codes-*.txt
+*firebase-adminsdk*.json
 
 # Custom project extras
 *.cricket

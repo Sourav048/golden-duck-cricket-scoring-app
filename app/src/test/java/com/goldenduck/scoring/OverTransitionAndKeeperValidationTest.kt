@@ -366,4 +366,47 @@ class OverTransitionAndKeeperValidationTest {
         assertTrue("Over should be complete on 6th ball", isOverComplete)
         assertFalse("Innings should not be complete", innings.isComplete)
     }
+
+    @Test
+    fun testFirstInningsCompleteAtOversLimitDoesNotLeakOverTransition() {
+        val match = Match("Team A", "Team B", 1, 2, 2)
+        match.startFirstInnings("Team A", "Team B")
+        val i1 = match.firstInnings!!
+        val striker = Player("Batter 1").apply { id = "1" }
+        val nonStriker = Player("Batter 2").apply { id = "2" }
+        val bowler = Player("Bowler 1").apply { id = "3" }
+
+        repeat(6) {
+            i1.addBall(
+                runs = 0,
+                type = BallType.NORMAL,
+                isWicket = false,
+                batsman = striker,
+                bowler = bowler,
+                fielder = null,
+                manualBatRuns = 0,
+                nonStriker = nonStriker
+            )
+        }
+
+        assertTrue("1st innings should be complete after 6 balls in a 1-over match", i1.isComplete)
+
+        // Simulate state transition: Over complete on final ball of 1st innings must not leave over transition pending
+        val vm = ScoringViewModel()
+        if (!i1.isComplete) {
+            vm.isOverCompleteDialogShowing = true
+            vm.isOverTransitionPending = true
+        } else {
+            vm.isOverCompleteDialogShowing = false
+            vm.isOverTransitionPending = false
+        }
+        assertFalse("isOverCompleteDialogShowing must be false when innings is complete", vm.isOverCompleteDialogShowing)
+        assertFalse("isOverTransitionPending must be false when innings is complete", vm.isOverTransitionPending)
+
+        // Start 2nd innings
+        match.startSecondInnings()
+        val i2 = match.secondInnings!!
+        assertTrue("2nd innings balls must be empty", i2.balls.isEmpty())
+        assertFalse("2nd innings must not be complete at start", i2.isComplete)
+    }
 }

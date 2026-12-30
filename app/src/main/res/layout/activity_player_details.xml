@@ -502,6 +502,7 @@
 
                             <TextView
                                 android:id="@+id/btnFormToggleBatting"
+                                android:tag="custom_color"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:minWidth="46dp"
@@ -516,6 +517,7 @@
 
                             <TextView
                                 android:id="@+id/btnFormToggleBowling"
+                                android:tag="custom_color"
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:minWidth="46dp"
@@ -545,10 +547,10 @@
                     android:layout_height="wrap_content"
                     android:background="@android:color/transparent"
                     android:contentDescription="Player Statistics Tabs"
-                    app:tabMode="auto"
+                    app:tabMode="fixed"
                     app:tabGravity="fill"
-                    app:tabInlineLabel="true"
-                    app:tabIconTint="@color/tab_icon_color_selector"
+                    app:tabPaddingStart="4dp"
+                    app:tabPaddingEnd="4dp"
                     app:tabIndicator="@drawable/bg_tab_indicator_rounded"
                     app:tabIndicatorAnimationMode="elastic"
                     app:tabIndicatorColor="?attr/colorPrimary"

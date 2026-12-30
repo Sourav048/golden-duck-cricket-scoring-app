@@ -105,6 +105,7 @@ class PlayerCompareActivity : BaseActivity() {
     private fun loadAllPlayers(restoredP1Id: String? = null, restoredP2Id: String? = null) {
         val gId = GullySyncManager.getCurrentGullyId(this) ?: "local"
         AppDatabase.ioExecutor.execute {
+            PhotoUtils.syncAllPlayerPhotos(this)
             val players = db?.playerDao()?.getAllPlayersByGully(gId)?.toMutableList()
             allPlayers = players
             if (restoredP1Id != null || restoredP2Id != null) {
@@ -172,20 +173,44 @@ class PlayerCompareActivity : BaseActivity() {
             name?.setTextColor(contrastColor)
         }
 
+        val matching = allPlayers?.filterNotNull()?.filter {
+            it.id == player.id ||
+            (!it.globalId.isNullOrBlank() && !player.globalId.isNullOrBlank() && it.globalId == player.globalId) ||
+            it.name.trim().equals(player.name.trim(), ignoreCase = true)
+        } ?: emptyList()
+
+        val bestPlayer = matching.filter { p ->
+            val uri = p.photoUri
+            if (uri.isBlank()) false
+            else {
+                val clean = uri.removePrefix("file://")
+                !clean.startsWith("/") || File(clean).exists()
+            }
+        }.maxByOrNull { p ->
+            val clean = p.photoUri.removePrefix("file://")
+            val f = File(clean)
+            val fileMod = if (f.exists()) f.lastModified() else 0L
+            maxOf(p.lastSyncedAt, fileMod)
+        } ?: player
+
+        val effectivePlayer = bestPlayer
         val photoTarget: Any = when {
-            !player.photoUrl.isNullOrEmpty() -> player.photoUrl
-            !player.photoUri.isNullOrEmpty() -> player.photoUri
-            !player.photoBase64.isNullOrEmpty() -> PhotoUtils.base64ToPath(this, player.photoBase64, player.id) ?: ""
-            else -> ""
+            !effectivePlayer.photoUrl.isNullOrEmpty() -> effectivePlayer.photoUrl
+            !effectivePlayer.photoUri.isNullOrEmpty() && (!effectivePlayer.photoUri.startsWith("/") || File(effectivePlayer.photoUri.removePrefix("file://")).exists()) -> effectivePlayer.photoUri
+            !effectivePlayer.photoBase64.isNullOrEmpty() -> PhotoUtils.base64ToPath(this, effectivePlayer.photoBase64, effectivePlayer.id) ?: ""
+            else -> {
+                val fallback = db?.playerDao()?.getPlayerByName(effectivePlayer.name)?.photoUri
+                fallback?.takeIf { it.isNotBlank() && (!it.startsWith("/") || File(it.removePrefix("file://")).exists()) } ?: ""
+            }
         }
 
         if (photoTarget != "" && !isFinishing && !isDestroyed) {
             try {
                 val sigKey = if (photoTarget is String && photoTarget.startsWith("/")) {
                     val f = File(photoTarget)
-                    if (f.exists()) "${f.lastModified()}_${f.length()}" else "${player.id}_${player.lastSyncedAt}"
+                    if (f.exists()) "${f.lastModified()}_${f.length()}" else "${effectivePlayer.id}_${effectivePlayer.lastSyncedAt}_${photoTarget.hashCode()}"
                 } else {
-                    "${player.id}_${player.lastSyncedAt}"
+                    "${effectivePlayer.id}_${effectivePlayer.lastSyncedAt}_${photoTarget.hashCode()}"
                 }
 
                 photo?.let { iv ->

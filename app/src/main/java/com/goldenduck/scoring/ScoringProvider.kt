@@ -8,6 +8,7 @@ import android.content.Context
 interface ScoringProvider {
     val match: Match?
     fun getPlayerFromCache(name: String?): Player?
+    fun getMainMatchPlayerFromCache(name: String?): Player? = getPlayerFromCache(name)
     val commentary: MutableList<CommentaryEntry?>?
     val teamANames: ArrayList<String?>?
     val teamBNames: ArrayList<String?>?
@@ -75,5 +76,6 @@ interface ScoringProvider {
         teamName: String?,
         playerName: String?
     )
+    fun hasPlayerBattedOrBowled(playerName: String?): Boolean = false
     fun showEditCommentaryDialog(context: Context, entry: CommentaryEntry, pos: Int)
 }

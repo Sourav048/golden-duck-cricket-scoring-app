@@ -135,7 +135,33 @@ class MatchSummaryFragment : Fragment() {
                             pe = db.playerDao().getPlayerByNameByGully(potmName.trim(), gId)
                         }
 
-                        val photoUri = pe?.photoUri?.takeIf { it.isNotBlank() }
+                        val statPlayerName = potmStat.playerName?.trim()
+                        // Find all local player entities for this POTM player by ID or Name
+                        val allMatches = db.playerDao().getAllPlayers()?.filterNotNull()?.filter {
+                            (potmStat.playerId != null && it.id == potmStat.playerId) ||
+                            (!it.globalId.isNullOrBlank() && pe?.globalId != null && it.globalId == pe.globalId) ||
+                            (!potmName.isNullOrBlank() && it.name.trim().equals(potmName.trim(), ignoreCase = true)) ||
+                            (statPlayerName != null && it.name.trim().equals(statPlayerName, ignoreCase = true))
+                        } ?: emptyList()
+
+                        // Pick the player record with the most recently modified valid photo file or URL
+                        val bestPlayer = allMatches.filter { p ->
+                            val uri = p.photoUri
+                            if (uri.isBlank()) false
+                            else {
+                                val clean = uri.removePrefix("file://")
+                                !clean.startsWith("/") || File(clean).exists()
+                            }
+                        }.maxByOrNull { p ->
+                            val clean = p.photoUri.removePrefix("file://")
+                            val f = File(clean)
+                            val fileMod = if (f.exists()) f.lastModified() else 0L
+                            maxOf(p.lastSyncedAt, fileMod)
+                        } ?: pe
+
+                        val photoUri = bestPlayer?.photoUri?.takeIf { it.isNotBlank() }
+                            ?: bestPlayer?.photoUrl?.takeIf { it.isNotBlank() }
+                            ?: pe?.photoUri?.takeIf { it.isNotBlank() }
                             ?: pe?.photoUrl?.takeIf { it.isNotBlank() }
                             ?: m.photoMap?.get(potmStat.playerName?.trim())
                             ?: m.photoMap?.get(potmName?.trim())
@@ -145,11 +171,12 @@ class MatchSummaryFragment : Fragment() {
                             try {
                                 if (!photoUri.isNullOrEmpty()) {
                                     val cleanPath = photoUri.removePrefix("file://")
+                                    val ts = maxOf(bestPlayer?.lastSyncedAt ?: 0L, pe?.lastSyncedAt ?: 0L)
                                     val sig = if (cleanPath.startsWith("/")) {
                                         val f = File(cleanPath)
-                                        if (f.exists()) "${f.lastModified()}_${f.length()}" else photoUri.hashCode().toString()
+                                        if (f.exists()) "${f.lastModified()}_${f.length()}" else "${photoUri.hashCode()}_$ts"
                                     } else {
-                                        photoUri.hashCode().toString()
+                                        "${photoUri.hashCode()}_$ts"
                                     }
                                     ivPhoto.imageTintList = null
                                     Glide.with(requireContext()).load(photoUri)

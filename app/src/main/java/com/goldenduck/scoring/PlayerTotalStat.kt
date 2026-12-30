@@ -14,6 +14,9 @@ class PlayerTotalStat {
     var playerName: String? = null
     @JvmField
     var photoUri: String? = null // Added for leaderboard photos
+    @androidx.room.Ignore
+    @JvmField
+    var lastSyncedAt: Long = 0L
     @JvmField
     var total: Int = 0
 }

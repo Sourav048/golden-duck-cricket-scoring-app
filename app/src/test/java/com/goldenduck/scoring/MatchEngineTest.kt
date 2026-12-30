@@ -1043,6 +1043,54 @@ class MatchEngineTest {
     }
 
     @Test
+    fun testNormalFour_creditsBowlerFoursConceded() {
+        val initialState = MatchState(
+            innings = Innings("Team A", "Team B", 20, 10),
+            playerStats = mapOf(
+                "Bowler F" to Player("Bowler F"),
+                "Batter A" to Player("Batter A"),
+                "Batter B" to Player("Batter B")
+            ),
+            currentStrikerName = "Batter A",
+            currentNonStrikerName = "Batter B",
+            currentBowlerName = "Bowler F"
+        )
+
+        val fourBall = Ball(4, BallType.NORMAL, false, "Batter A", "Bowler F", 4, isBoundary = true)
+        val event = ScoringEvent.BallBowled(fourBall, "Batter A", "Bowler F")
+
+        val stateAfter = MatchEngine.reduce(initialState, event)
+        val bowler = stateAfter.playerStats["Bowler F"]!!
+
+        assertEquals(1, bowler.foursConceded)
+        assertEquals(4, stateAfter.innings.totalRuns)
+    }
+
+    @Test
+    fun testNoBallWithFour_creditsBowlerFoursConceded() {
+        val initialState = MatchState(
+            innings = Innings("Team A", "Team B", 20, 10),
+            playerStats = mapOf(
+                "Bowler F" to Player("Bowler F"),
+                "Batter A" to Player("Batter A"),
+                "Batter B" to Player("Batter B")
+            ),
+            currentStrikerName = "Batter A",
+            currentNonStrikerName = "Batter B",
+            currentBowlerName = "Bowler F"
+        )
+
+        val nbBall = Ball(5, BallType.NO_BALL, false, "Batter A", "Bowler F", 4, isBoundary = true)
+        val event = ScoringEvent.BallBowled(nbBall, "Batter A", "Bowler F")
+
+        val stateAfter = MatchEngine.reduce(initialState, event)
+        val bowler = stateAfter.playerStats["Bowler F"]!!
+
+        assertEquals(1, bowler.foursConceded)
+        assertEquals(5, stateAfter.innings.totalRuns)
+    }
+
+    @Test
     fun testPendingPenaltyForSecondInnings_restoredFromFirstInningsBalls_andAppliedToSecondInnings() {
         val match = Match("Team A", "Team B", 2, 2, 2)
         match.startFirstInnings("Team A", "Team B")

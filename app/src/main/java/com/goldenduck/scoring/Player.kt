@@ -26,6 +26,7 @@ class Player {
     var noBallsConceded: Int = 0
     var hattricks: Int = 0
     var sixesConceded: Int = 0
+    var foursConceded: Int = 0
     var dotBalls: Int = 0
 
     var minutesPlayed: Int = 0
@@ -64,6 +65,7 @@ class Player {
         p.noBallsConceded = noBallsConceded
         p.hattricks = hattricks
         p.sixesConceded = sixesConceded
+        p.foursConceded = foursConceded
         p.dotBalls = dotBalls
         p.minutesPlayed = minutesPlayed
         p.entryTime = entryTime

@@ -51,7 +51,8 @@ class StatsFragment : Fragment() {
                     addTileRow(content, "Best Economy", "Most Hattricks")
                     addSectionHeader(content, "HAULS & CONCEDED")
                     addTileRow(content, "Most 2 Wicket Hauls", "Most 3 Wicket Hauls")
-                    addTileRow(content, "Most 5 Wicket Hauls", "Most 6s Conceded")
+                    addTileRow(content, "Most 5 Wicket Hauls", "Most 4s Conceded")
+                    addTileRow(content, "Most 6s Conceded")
                 }
                 "Fielding" -> {
                     addShowcaseCard(content, "Most Catches", "Fielding")
@@ -321,7 +322,7 @@ class StatsFragment : Fragment() {
                 )
             }
 
-            "Most Hattricks", "Most 2 Wicket Hauls", "Most 3 Wicket Hauls", "Most 6s Conceded" -> if (isDark) {
+            "Most Hattricks", "Most 2 Wicket Hauls", "Most 3 Wicket Hauls", "Most 4s Conceded", "Most 6s Conceded" -> if (isDark) {
                 StatStyle(
                     bg = Color.parseColor("#26F87171"),
                     stroke = Color.parseColor("#F87171"),
@@ -413,6 +414,7 @@ class StatsFragment : Fragment() {
             "Most 2 Wicket Hauls" -> "2+ wickets in an innings"
             "Most 3 Wicket Hauls" -> "3+ wickets in an innings"
             "Most 5 Wicket Hauls" -> "5+ wickets in an innings"
+            "Most 4s Conceded" -> "Fours conceded by bowler"
             "Most 6s Conceded" -> "Sixes conceded by bowler"
 
             "Most Catches" -> "Top catches taken"
@@ -436,7 +438,7 @@ class StatsFragment : Fragment() {
 
             "Most Wickets", "Most 2 Wicket Hauls", "Most 3 Wicket Hauls", "Most 5 Wicket Hauls" -> R.drawable.ic_stat_ball
             "Best Bowling Figure" -> R.drawable.ic_trophy
-            "Best Bowling Average", "Most 6s Conceded" -> R.drawable.ic_stat_target
+            "Best Bowling Average", "Most 4s Conceded", "Most 6s Conceded" -> R.drawable.ic_stat_target
             "Best Economy", "Most Catches", "Most Stumpings", "Most Run Outs" -> R.drawable.ic_stat_fielding
 
             "Overall Rankings", "Batting Rankings", "Bowling Rankings" -> R.drawable.ic_trophy

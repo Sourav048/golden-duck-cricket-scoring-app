@@ -11,6 +11,7 @@ import androidx.appcompat.widget.SearchView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
+import com.bumptech.glide.signature.ObjectKey
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.imageview.ShapeableImageView
 
@@ -102,42 +103,48 @@ class GlobalSearchActivity : BaseActivity() {
             // 3. Career Stats Display (Always show stats, even if 0)
             holder.stats.text = "Career: ${p.totalRuns} Runs • ${p.totalWickets} Wkts • ${p.totalMatches} Matches"
 
-            // 4. Photo Rendering (Extremely Robust Base64 Decoder)
-            if (!p.photoBase64.isNullOrEmpty()) {
-                try {
-                    // Clean the string: remove whitespace and any potential data:image prefix
-                    var cleanBase64 = p.photoBase64!!.trim()
-                    if (cleanBase64.startsWith("data:")) {
-                        val commaIndex = cleanBase64.indexOf(",")
-                        if (commaIndex != -1) {
-                            cleanBase64 = cleanBase64.substring(commaIndex + 1)
+            // 4. Photo Rendering (Supports photoUrl, local photoUri, and Base64)
+            val photoTarget: Any? = when {
+                !p.photoUrl.isNullOrEmpty() -> p.photoUrl
+                !p.photoUri.isNullOrEmpty() && (!p.photoUri.startsWith("/") || java.io.File(p.photoUri.removePrefix("file://")).exists()) -> p.photoUri
+                !p.photoBase64.isNullOrEmpty() -> {
+                    try {
+                        var cleanBase64 = p.photoBase64!!.trim()
+                        if (cleanBase64.startsWith("data:")) {
+                            val commaIndex = cleanBase64.indexOf(",")
+                            if (commaIndex != -1) {
+                                cleanBase64 = cleanBase64.substring(commaIndex + 1)
+                            }
                         }
-                    }
-
-                    // Try multiple decoding strategies
-                    val bytes = try {
-                        android.util.Base64.decode(cleanBase64, android.util.Base64.DEFAULT)
-                    } catch (e: Exception) {
                         try {
-                            android.util.Base64.decode(cleanBase64, android.util.Base64.NO_WRAP)
-                        } catch (e2: Exception) {
-                            android.util.Base64.decode(cleanBase64, android.util.Base64.URL_SAFE)
+                            android.util.Base64.decode(cleanBase64, android.util.Base64.DEFAULT)
+                        } catch (_: Exception) {
+                            try {
+                                android.util.Base64.decode(cleanBase64, android.util.Base64.NO_WRAP)
+                            } catch (_: Exception) {
+                                android.util.Base64.decode(cleanBase64, android.util.Base64.URL_SAFE)
+                            }
                         }
-                    }
-
-                    Glide.with(holder.itemView.context)
-                        .asBitmap()
-                        .load(bytes)
-                        .placeholder(android.R.drawable.ic_menu_gallery)
-                        .error(android.R.drawable.ic_menu_gallery)
-                        .circleCrop()
-                        .into(holder.photo)
-
-                } catch (e: Exception) {
-                    Log.e("GlobalSearch", "Photo render failed: ${e.message}")
-                    Glide.with(holder.itemView.context).clear(holder.photo)
-                    holder.photo.setImageResource(android.R.drawable.ic_menu_gallery)
+                    } catch (_: Exception) { null }
                 }
+                else -> null
+            }
+
+            if (photoTarget != null) {
+                val sigKey = if (photoTarget is String && photoTarget.startsWith("/")) {
+                    val f = java.io.File(photoTarget.removePrefix("file://"))
+                    if (f.exists()) "${f.lastModified()}_${f.length()}" else "${p.id}_${p.lastSyncedAt}_${photoTarget.hashCode()}"
+                } else {
+                    "${p.id}_${p.lastSyncedAt}_${photoTarget.hashCode()}"
+                }
+
+                Glide.with(holder.itemView.context)
+                    .load(photoTarget)
+                    .signature(ObjectKey(sigKey))
+                    .placeholder(android.R.drawable.ic_menu_gallery)
+                    .error(android.R.drawable.ic_menu_gallery)
+                    .circleCrop()
+                    .into(holder.photo)
             } else {
                 Glide.with(holder.itemView.context).clear(holder.photo)
                 holder.photo.setImageResource(android.R.drawable.ic_menu_gallery)

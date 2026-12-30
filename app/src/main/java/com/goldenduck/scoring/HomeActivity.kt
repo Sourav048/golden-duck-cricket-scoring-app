@@ -101,7 +101,7 @@ class HomeActivity : BaseActivity() {
         // Request OneSignal Notification Permissions & Subscribe all joined leagues
         try {
             val gullyPrefs = getSharedPreferences("gully_prefs", MODE_PRIVATE)
-            val myUserId = gullyPrefs.getString("chat_sender_id", null)
+            val myUserId = gullyPrefs.getString("chat_sender_id", null) ?: ScoringApp.instance?.getOrCreateUserId()
             val allGullies = GullyHistoryManager.getGullies(this)
             for (g in allGullies) {
                 LeagueNotificationManager.subscribeToLeague(g.id, myUserId)
@@ -218,13 +218,22 @@ class HomeActivity : BaseActivity() {
             val prefs = getSharedPreferences("chat_notif_prefs", MODE_PRIVATE)
             prefs.registerOnSharedPreferenceChangeListener(notifPrefListener)
         } catch (_: Exception) {}
+
+        AppDatabase.ioExecutor.execute {
+            PhotoUtils.syncAllPlayerPhotos(this)
+        }
     }
 
     private fun syncNotificationPermissionWithOneSignal() {
         try {
             val isEnabled = NotificationManagerCompat.from(this).areNotificationsEnabled()
             val gullyPrefs = getSharedPreferences("gully_prefs", MODE_PRIVATE)
-            val myUserId = gullyPrefs.getString("chat_sender_id", null)
+            val myUserId = gullyPrefs.getString("chat_sender_id", null) ?: ScoringApp.instance?.getOrCreateUserId()
+
+            // ALWAYS subscribe all joined leagues to FCM topics and OneSignal unconditionally
+            // This ensures registration happens even before the user accepts Android 13+ runtime permissions
+            val allGullies = GullyHistoryManager.getGullies(this)
+            LeagueNotificationManager.syncAllSubscribedLeagues(this, allGullies.map { it.id }, myUserId)
 
             if (isEnabled) {
                 if (!myUserId.isNullOrEmpty()) {
@@ -234,9 +243,6 @@ class HomeActivity : BaseActivity() {
                         OneSignal.User.removeTag("user_$myUserId")
                     } catch (_: Exception) {}
                 }
-
-                val allGullies = GullyHistoryManager.getGullies(this)
-                LeagueNotificationManager.syncAllSubscribedLeagues(this, allGullies.map { it.id }, myUserId)
 
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
@@ -302,7 +308,7 @@ class HomeActivity : BaseActivity() {
         val tvStatus = findViewById<TextView>(R.id.tvHomeGullyStatus) ?: return
         val prefs = getSharedPreferences("gully_prefs", MODE_PRIVATE)
         val currentGully = prefs.getString("current_gully_id", null)
-        
+
         if (currentGully != null) {
             tvStatus.text = "Connected: $currentGully"
             tvStatus.setTextColor(ThemeManager.getSeedColor(this))

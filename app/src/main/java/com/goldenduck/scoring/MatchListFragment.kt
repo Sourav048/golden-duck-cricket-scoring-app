@@ -71,14 +71,14 @@ class MatchListFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-        
+
         setupFastScroller(view)
 
         viewModel = ViewModelProvider(this)[MatchListViewModel::class.java]
-        
+
         val gId = GullySyncManager.getCurrentGullyId(requireContext()) ?: "local"
         viewModel.setParams(gId, filterType)
-        
+
         viewModel.matches.observe(viewLifecycleOwner) { matches ->
             updateUI(matches)
         }
@@ -204,7 +204,7 @@ class MatchListFragment : Fragment() {
             recyclerView?.visibility = View.VISIBLE
             val empty = v.findViewById<View>(R.id.layoutEmptyMatches)
             empty?.visibility = if (sortedMatches.isEmpty()) View.VISIBLE else View.GONE
-            
+
             if (matchAdapter == null) {
                 matchAdapter = MatchHistoryAdapter(sortedMatches)
                 recyclerView?.adapter = matchAdapter
@@ -315,7 +315,7 @@ class MatchListFragment : Fragment() {
 
             holder.tvTeamA.text = team1
             holder.tvTeamB.text = team2
-            
+
             var i1OversStr = "0.0"
             try {
                 val i1Legal = m.ballsJson1?.filterNotNull()?.count { it?.type == BallType.NORMAL || it?.type == BallType.BYE || it?.type == BallType.LEG_BYE } ?: 0
@@ -323,10 +323,10 @@ class MatchListFragment : Fragment() {
             } catch (e: Exception) {
                 Log.e("MATCH_LIST", "Error calculating i1 overs: ${e.message}")
             }
-            
+
             val maxOvers = m.revisedOvers ?: m.totalOvers
             holder.tvScoreA.text = "${m.firstInningsRuns}/${m.firstInningsWickets}($i1OversStr/$maxOvers)"
-            
+
             if (m.secondInningsTeam != null) {
                 var i2OversStr = "0.0"
                 try {
@@ -349,7 +349,7 @@ class MatchListFragment : Fragment() {
                 val tvLive = holder.layoutLive?.findViewById<TextView>(R.id.tvLiveLabel)
                 val dot = holder.liveDot
                 val context = holder.itemView.context
-                
+
                 tvLive?.text = "LIVE"
                 tvLive?.setTextColor(ContextCompat.getColor(context, R.color.card_red))
                 dot?.setBackgroundResource(R.drawable.circle_bg_red)
@@ -378,7 +378,7 @@ class MatchListFragment : Fragment() {
                 holder.liveDot?.clearAnimation()
                 holder.layoutLive?.visibility = View.GONE
             }
-            
+
             val finalResult = if (!m.isFinished && !m.isAbandoned) {
                 val res = m.result ?: (if (isActuallyLive) "LIVE" else "PAUSED")
                 if (res == "IN-PROGRESS" || res == "LIVE") {
@@ -395,7 +395,7 @@ class MatchListFragment : Fragment() {
                 }
             }
             holder.tvResult.text = finalResult
-            
+
             val context = holder.itemView.context
             if (finalResult == "IN-PROGRESS" || finalResult == "PAUSED") {
                 holder.tvResult.setTextColor(ThemeManager.getSeedColor(context))
@@ -447,7 +447,7 @@ class MatchListFragment : Fragment() {
                 val matchId = m.id
                 val isFinished = m.isFinished
                 val isAbandoned = m.isAbandoned
-                
+
                 v.post {
                     val popup = PopupMenu(v.context, v)
                     popup.menu.add("Start Match with Same Setup")
@@ -529,7 +529,7 @@ class MatchListFragment : Fragment() {
                         if (mMatch != null) dbDel.matchDao().deleteMatch(mMatch)
                         val mDraft = dbDel.draftDao().getDraftById(m.id)
                         if (mDraft != null) dbDel.draftDao().deleteDraft(mDraft)
-                        
+
                         // 4. Delete from cloud & re-sync affected players' totals
                         if (gId != null) {
                             GullySyncManager.deleteMatchFromCloud(gId, m.id)
@@ -591,13 +591,13 @@ class MatchListFragment : Fragment() {
             val i1Runs = m.firstInningsRuns
             val i2Team = m.secondInningsTeam
             val i2Runs = m.secondInningsRuns
-            
+
             if (i2Team == null) {
                 return "$i1Team scored $i1Runs/${m.firstInningsWickets}".uppercase()
             }
-            
+
             val target = m.revisedTarget ?: (i1Runs + 1)
-            
+
             return when {
                 i2Runs >= target -> {
                     val playerCnt = if (i2Team == m.teamAName) m.teamAPlayerCount else m.teamBPlayerCount
@@ -617,10 +617,10 @@ class MatchListFragment : Fragment() {
             val ctx = context ?: return
             AppDatabase.ioExecutor.execute {
                 val db = getInstance(ctx)
-                
+
                 val teamANames = ArrayList<String?>()
                 val teamBNames = ArrayList<String?>()
-                
+
                 val teamAPhotos = ArrayList<String?>()
                 val teamBPhotos = ArrayList<String?>()
                 val teamAJerseys = ArrayList<String?>()
@@ -635,7 +635,7 @@ class MatchListFragment : Fragment() {
                         val pId = m.nameToIdMap?.get(name)
                         val photo = m.photoMap?.get(name)
                         val pe = pId?.let { db.playerDao().getPlayerById(it) }
-                        
+
                         ids.add(pId)
                         val finalPhoto = pe?.photoUri ?: photo
                         photos.add(finalPhoto)

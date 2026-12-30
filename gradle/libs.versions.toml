@@ -1,6 +1,6 @@
 [versions]
 # Gradle & Kotlin
-agp = "9.5.1"
+agp = "9.5.3"
 kotlin = "2.2.10"
 ksp = "2.3.6"
 
@@ -57,6 +57,7 @@ firebase-auth = { group = "com.google.firebase", name = "firebase-auth" }
 firebase-firestore = { group = "com.google.firebase", name = "firebase-firestore" }
 firebase-storage = { group = "com.google.firebase", name = "firebase-storage" }
 firebase-config = { group = "com.google.firebase", name = "firebase-config" }
+firebase-messaging = { group = "com.google.firebase", name = "firebase-messaging" }
 firebase-crashlytics = { group = "com.google.firebase", name = "firebase-crashlytics", version.ref = "firebaseCrashlytics" }
 onesignal = { group = "com.onesignal", name = "OneSignal", version = "5.1.13" }
 

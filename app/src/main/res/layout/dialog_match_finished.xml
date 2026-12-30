@@ -42,4 +42,38 @@
         android:layout_marginTop="32dp"
         style="@style/Widget.Material3.Button" />
 
+    <LinearLayout
+        android:id="@+id/layoutTieOptions"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:gravity="center"
+        android:layout_marginTop="32dp"
+        android:visibility="gone">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnAcceptTie"
+            android:layout_width="match_parent"
+            android:layout_height="60dp"
+            android:text="@string/accept_tie"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            android:textAllCaps="true"
+            app:cornerRadius="30dp"
+            style="@style/Widget.Material3.Button" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnContinueSuperOver"
+            android:layout_width="match_parent"
+            android:layout_height="60dp"
+            android:text="@string/continue_with_super_over"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            android:textAllCaps="true"
+            app:cornerRadius="30dp"
+            android:layout_marginTop="12dp"
+            style="@style/Widget.Material3.Button" />
+
+    </LinearLayout>
+
 </LinearLayout>

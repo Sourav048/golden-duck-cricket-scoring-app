@@ -12,6 +12,7 @@ import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.AutoCompleteTextView
@@ -258,14 +259,21 @@ class SquadFragment : Fragment() {
                 val gId = GullySyncManager.getCurrentGullyId(context) ?: "local"
                 var actualPhotoUri: String? = null
 
+                var playerSyncedAt = 0L
                 if (finalId != null) {
                     val pe = db.playerDao().getPlayerById(finalId)
-                    if (pe != null) actualPhotoUri = pe.photoUri.takeIf { !it.isNullOrBlank() } ?: pe.photoUrl
+                    if (pe != null) {
+                        actualPhotoUri = pe.photoUri.takeIf { !it.isNullOrBlank() } ?: pe.photoUrl
+                        playerSyncedAt = pe.lastSyncedAt
+                    }
                 }
 
                 if (actualPhotoUri.isNullOrEmpty()) {
                     val pe = db.playerDao().getPlayerByNameByGully(finalName.trim(), gId)
-                    if (pe != null) actualPhotoUri = pe.photoUri.takeIf { !it.isNullOrBlank() } ?: pe.photoUrl
+                    if (pe != null) {
+                        actualPhotoUri = pe.photoUri.takeIf { !it.isNullOrBlank() } ?: pe.photoUrl
+                        playerSyncedAt = pe.lastSyncedAt
+                    }
                 }
 
                 if (actualPhotoUri.isNullOrEmpty()) {
@@ -274,6 +282,7 @@ class SquadFragment : Fragment() {
                 }
 
                 val uriToLoad = actualPhotoUri
+                val syncedAtToLoad = playerSyncedAt
                 holder.itemView.post {
                     val photoView = holder.photo
                     if (!uriToLoad.isNullOrEmpty() && photoView != null) {
@@ -281,9 +290,9 @@ class SquadFragment : Fragment() {
                             val cleanPath = uriToLoad.removePrefix("file://")
                             val sig = if (cleanPath.startsWith("/")) {
                                 val f = File(cleanPath)
-                                if (f.exists()) "${f.lastModified()}_${f.length()}" else uriToLoad.hashCode().toString()
+                                if (f.exists()) "${f.lastModified()}_${f.length()}" else "${uriToLoad.hashCode()}_$syncedAtToLoad"
                             } else {
-                                uriToLoad.hashCode().toString()
+                                "${uriToLoad.hashCode()}_$syncedAtToLoad"
                             }
                             Glide.with(context)
                                 .load(uriToLoad)
@@ -307,9 +316,9 @@ class SquadFragment : Fragment() {
             holder.itemView.setOnLongClickListener {
                 if (!provider.isScorer) return@setOnLongClickListener false
 
-                val sName = provider.striker?.name?.trim()
-                val nsName = provider.nonStriker?.name?.trim()
-                val bName = provider.bowler?.name?.trim()
+                val sName = (if (SuperOverHelper.state.isSuperOverActive) SuperOverHelper.state.superOverStriker?.name else provider.striker?.name)?.trim()
+                val nsName = (if (SuperOverHelper.state.isSuperOverActive) SuperOverHelper.state.superOverNonStriker?.name else provider.nonStriker?.name)?.trim()
+                val bName = (if (SuperOverHelper.state.isSuperOverActive) SuperOverHelper.state.superOverBowler?.name else provider.bowler?.name)?.trim()
                 val targetName = name.trim()
 
                 val activeRole = when {
@@ -323,6 +332,12 @@ class SquadFragment : Fragment() {
                     ThemeManager.createDynamicBuilder(holder.itemView.context)
                         .setTitle("Cannot Remove Active Player")
                         .setMessage("$name is currently active as $activeRole. Please switch them to another player before removing them from the match.")
+                        .setPositiveButton("OK", null)
+                        .show()
+                } else if (provider.hasPlayerBattedOrBowled(targetName)) {
+                    ThemeManager.createDynamicBuilder(holder.itemView.context)
+                        .setTitle("Cannot Remove Player")
+                        .setMessage("$name has already batted or bowled in this match and cannot be removed or transferred mid-match.")
                         .setPositiveButton("OK", null)
                         .show()
                 } else {
@@ -356,12 +371,36 @@ class SquadFragment : Fragment() {
             btnCamera.visibility = View.VISIBLE
             btnGallery.visibility = View.VISIBLE
 
+            val showEditInPlayersToast = {
+                Toast.makeText(context, "Edit player details from the Players section.", Toast.LENGTH_SHORT).show()
+            }
+
+            nameInput.setOnClickListener {
+                if (fragment.selectedPlayerInfo[0] != null) {
+                    showEditInPlayersToast()
+                }
+            }
+
+            jerseyInput.setOnClickListener {
+                if (fragment.selectedPlayerInfo[0] != null) {
+                    showEditInPlayersToast()
+                }
+            }
+
             btnCamera.setOnClickListener {
-                fragment.launchCamera()
+                if (fragment.selectedPlayerInfo[0] != null) {
+                    showEditInPlayersToast()
+                } else {
+                    fragment.launchCamera()
+                }
             }
 
             btnGallery.setOnClickListener {
-                fragment.launchGallery()
+                if (fragment.selectedPlayerInfo[0] != null) {
+                    showEditInPlayersToast()
+                } else {
+                    fragment.launchGallery()
+                }
             }
 
             AppDatabase.ioExecutor.execute {
@@ -375,7 +414,14 @@ class SquadFragment : Fragment() {
                     val currentMatchNames = ((provider.teamANames ?: emptyList()) + (provider.teamBNames ?: emptyList()))
                         .mapNotNull { it?.trim()?.lowercase(Locale.getDefault()) }
                         .toSet()
-                    val currentMatchIds = provider.nameToIdMap?.values?.filterNotNull()?.toSet() ?: emptySet()
+                    val currentMatchIds = provider.nameToIdMap?.entries
+                        ?.filter { (key, value) ->
+                            val k = key?.trim()?.lowercase(Locale.getDefault())
+                            k != null && value != null && currentMatchNames.contains(k)
+                        }
+                        ?.mapNotNull { it.value }
+                        ?.toSet()
+                        ?: emptySet()
 
                     val availablePlayers = dbPlayers.filter { p ->
                         val nameLower = p.name.trim().lowercase(Locale.getDefault())
@@ -430,6 +476,22 @@ class SquadFragment : Fragment() {
                             if (matchStr == selected) {
                                 nameInput.setText(p.name)
                                 jerseyInput.setText(p.jerseyNumber)
+                                nameInput.error = null
+                                jerseyInput.error = null
+                                nameInput.isFocusable = false
+                                nameInput.isFocusableInTouchMode = false
+                                nameInput.isCursorVisible = false
+                                nameInput.keyListener = null
+                                nameInput.alpha = 0.7f
+                                jerseyInput.isFocusable = false
+                                jerseyInput.isFocusableInTouchMode = false
+                                jerseyInput.isCursorVisible = false
+                                jerseyInput.keyListener = null
+                                jerseyInput.alpha = 0.7f
+                                btnCamera.alpha = 0.6f
+                                btnGallery.alpha = 0.6f
+                                (context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
+                                    ?.hideSoftInputFromWindow(quickAdd.windowToken, 0)
                                 fragment.selectedPlayerInfo[0] = p.id
                                 val photoTarget = p.photoUri.takeIf { !it.isNullOrBlank() } ?: p.photoUrl
                                 fragment.selectedPlayerInfo[1] = photoTarget
@@ -468,7 +530,13 @@ class SquadFragment : Fragment() {
                 .setPositiveButton("Add", null)
                 .setNegativeButton("Cancel", null)
                 .create()
-            
+
+            dialog.setOnDismissListener {
+                fragment.selectedPlayerInfo[0] = null
+                fragment.selectedPlayerInfo[1] = null
+                fragment.currentDialogPreview = null
+            }
+
             dialog.show()
             ThemeManager.colorizeDialog(dialog)
 
@@ -504,11 +572,22 @@ class SquadFragment : Fragment() {
                         if (!fragment.isAdded || fragment.isDetached) return@runOnUiThread
 
                         if (existing != null) {
-                            // EXISTING PLAYER IN LEAGUE: Add to match squad immediately (Works Offline!)
-                            val resolvedPhoto = existing.photoUri.takeIf { !it.isNullOrBlank() } ?: existing.photoUrl
-                            provider.addPlayerToTeam(teamName, existing.name, existing.id, resolvedPhoto, existing.jerseyNumber)
-                            fragment.updateUI()
-                            dialog.dismiss()
+                            if (fragment.selectedPlayerInfo[0] == existing.id) {
+                                // EXISTING PLAYER SELECTED FROM DROPDOWN: Add to match squad immediately (Works Offline!)
+                                val resolvedPhoto = existing.photoUri.takeIf { !it.isNullOrBlank() } ?: existing.photoUrl
+                                provider.addPlayerToTeam(teamName, existing.name, existing.id, resolvedPhoto, existing.jerseyNumber)
+                                fragment.updateUI()
+                                dialog.dismiss()
+                            } else {
+                                // TYPED MANUALLY: Block silent duplicate linking so user knows player already exists
+                                nameInput.error = "Player already exists in this league"
+                                Toast.makeText(
+                                    ctx,
+                                    "Player '$name' already exists in this league. Change the name to create a new player, or select from dropdown.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                                btn.isEnabled = true
+                            }
                         } else {
                             // BRAND NEW PLAYER: Require Internet Connection!
                             if (!GullySyncManager.isNetworkAvailable(ctx)) {

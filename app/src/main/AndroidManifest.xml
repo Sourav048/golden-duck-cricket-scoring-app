@@ -42,6 +42,15 @@
             android:name="com.onesignal.NotificationServiceExtension"
             android:value="com.goldenduck.scoring.AppNotificationServiceExtension" />
 
+        <!-- Firebase Cloud Messaging Service -->
+        <service
+            android:name=".ScoringFirebaseMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
         <!-- HOME — launches when the app icon is tapped -->
         <activity
             android:name=".HomeActivity"

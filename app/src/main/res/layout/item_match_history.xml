@@ -162,13 +162,6 @@
             </LinearLayout>
         </LinearLayout>
 
-        <View
-            android:layout_width="match_parent"
-            android:layout_height="1dp"
-            android:background="?attr/colorOutline"
-            android:alpha="0.1"
-            android:layout_marginBottom="12dp" />
-
         <TextView
             android:id="@+id/tvMatchResult"
             android:layout_width="match_parent"

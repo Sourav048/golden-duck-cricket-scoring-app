@@ -62,6 +62,7 @@ object RankingRegistry {
                 
                 // CRITICAL SAFETY: Wrap stats fetching in try-catch
                 try {
+                    PhotoUtils.syncAllPlayerPhotos(appContext)
                     db.statsDao().fixOrphanMatchStats()
                     db.statsDao().fixMismatchedGullyMatchStats()
                     val overall = db.statsDao().getOverallRankings(gId) ?: emptyList()

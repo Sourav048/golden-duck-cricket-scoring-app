@@ -34,6 +34,7 @@ import androidx.core.content.FileProvider
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.bumptech.glide.Glide
+import com.bumptech.glide.load.engine.DiskCacheStrategy
 import com.bumptech.glide.signature.ObjectKey
 import com.goldenduck.scoring.AppDatabase.Companion.getInstance
 import com.goldenduck.scoring.RankingRegistry.applyPrestige
@@ -113,28 +114,16 @@ class PlayerListActivity : BaseActivity() {
             findViewById<View>(R.id.btnImportPlayer)?.setOnClickListener(importClickListener)
             findViewById<View>(R.id.cardImportPlayer)?.setOnClickListener(importClickListener)
 
-            // REPAIR SYNC: Ensure all players have their origin and base stats pushed to the global network
-            val appContext = applicationContext
-            AppDatabase.ioExecutor.execute {
-                val dbInstance = db ?: getInstance(appContext)
-                val gId = GullySyncManager.getCurrentGullyId(appContext) ?: "local"
-                
-                // 1. DEDUPLICATE: Clean up any local copies (Per-Gully)
-                deduplicateLocalPlayers(dbInstance)
+            // 1. Immediately load players from local cache (< 30ms)
+            loadLocalPlayers()
 
-                // 2. SYNC: Push updates
-                if (gId != "local") {
-                    val players = dbInstance.playerDao().getAllPlayersByGully(gId) ?: emptyList()
-                    players.filterNotNull().forEach { p ->
-                        GullySyncManager.syncPlayerToCloud(gId, p)
-                    }
-                }
-            }
-
+            // 2. Refresh rankings in background and update badges without blocking UI
             refresh(this, object : RankingRegistry.OnRankingsLoaded {
                 override fun onLoaded() {
-                    if (!isFinishing) {
-                        loadLocalPlayers()
+                    if (!isFinishing && !isDestroyed) {
+                        runOnUiThread {
+                            adapter?.notifyDataSetChanged()
+                        }
                     }
                 }
             })
@@ -171,44 +160,54 @@ class PlayerListActivity : BaseActivity() {
     }
 
     private fun loadLocalPlayers() {
-        PhotoUtils.fixAllExistingPhotos(this)
         val gId = GullySyncManager.getCurrentGullyId(this) ?: "local"
         AppDatabase.ioExecutor.execute {
             try {
-                val dbInstance = db ?: getInstance(this)
-                val playersListFromDb = dbInstance.playerDao().getAllPlayersByGully(gId)
-                val playersList = ArrayList(playersListFromDb?.filterNotNull() ?: emptyList())
+                fun fetchAndPostPlayers() {
+                    val dbInstance = db ?: getInstance(this)
+                    val playersListFromDb = dbInstance.playerDao().getAllPlayersByGully(gId)
+                    val playersList = ArrayList(playersListFromDb?.filterNotNull() ?: emptyList())
 
-                val overallRankings = dbInstance.statsDao().getOverallRankings(gId) ?: emptyList()
-                val overallScoreMap = overallRankings.filterNotNull().associate { (it.playerId ?: "") to it.total }
+                    val overallRankings = dbInstance.statsDao().getOverallRankings(gId) ?: emptyList()
+                    val overallScoreMap = overallRankings.filterNotNull().associate { (it.playerId ?: "") to it.total }
 
-                val prestigeMap = playersList.associate { (it?.id ?: "") to getPrestigeScore(it?.id) }
-                playersList.sortWith { p1, p2 ->
-                    if (p1 == null && p2 == null) return@sortWith 0
-                    if (p1 == null) return@sortWith 1
-                    if (p2 == null) return@sortWith -1
+                    val prestigeMap = playersList.associate { (it?.id ?: "") to getPrestigeScore(it?.id) }
+                    playersList.sortWith { p1, p2 ->
+                        if (p1 == null && p2 == null) return@sortWith 0
+                        if (p1 == null) return@sortWith 1
+                        if (p2 == null) return@sortWith -1
 
-                    val score1 = prestigeMap[p1.id] ?: 0
-                    val score2 = prestigeMap[p2.id] ?: 0
+                        val score1 = prestigeMap[p1.id] ?: 0
+                        val score2 = prestigeMap[p2.id] ?: 0
 
-                    if (score1 != score2) {
-                        return@sortWith score2.compareTo(score1) // Higher badge score comes first
+                        if (score1 != score2) {
+                            return@sortWith score2.compareTo(score1) // Higher badge score comes first
+                        }
+
+                        val overall1 = overallScoreMap[p1.id] ?: 0
+                        val overall2 = overallScoreMap[p2.id] ?: 0
+
+                        if (overall1 != overall2) {
+                            return@sortWith overall2.compareTo(overall1) // Higher overall points come first
+                        }
+
+                        p1.createdAt.compareTo(p2.createdAt)
                     }
 
-                    val overall1 = overallScoreMap[p1.id] ?: 0
-                    val overall2 = overallScoreMap[p2.id] ?: 0
-
-                    if (overall1 != overall2) {
-                        return@sortWith overall2.compareTo(overall1) // Higher overall points come first
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            updateUI(playersList)
+                        }
                     }
-
-                    p1.createdAt.compareTo(p2.createdAt)
                 }
 
-                runOnUiThread {
-                    if (!isFinishing && !isDestroyed) {
-                        updateUI(playersList)
-                    }
+                // 1. Immediately display players from local cache
+                fetchAndPostPlayers()
+
+                // 2. Perform background photo check & sync without freezing the UI
+                val updated = PhotoUtils.syncAllPlayerPhotos(this)
+                if (updated) {
+                    fetchAndPostPlayers()
                 }
             } catch (e: Exception) {
                 Log.e("PLAYER_LIST", "Error loading players: ${e.message}")
@@ -453,14 +452,19 @@ class PlayerListActivity : BaseActivity() {
                 existingInGully = db.playerDao().getAllPlayersByGully(gId)?.find { it?.globalId == originalGlobalId }
             }
             
+            val targetId = existingInGully?.id ?: player.id
+            val resolvedPhoto = when {
+                !player.photoBase64.isNullOrEmpty() -> PhotoUtils.base64ToPath(this@PlayerListActivity, player.photoBase64, targetId)
+                !player.photoUri.isNullOrEmpty() && (!player.photoUri.startsWith("/") || java.io.File(player.photoUri.removePrefix("file://")).exists()) -> player.photoUri
+                !player.photoUrl.isNullOrEmpty() -> player.photoUrl
+                else -> null
+            }
+
             val finalPlayer = if (existingInGully != null) {
                 // UPDATE: Keep the player in this gully, just update their global identity
                 existingInGully.apply {
                     this.globalId = originalGlobalId
-                    if (!player.photoBase64.isNullOrEmpty()) {
-                        val savedPath = PhotoUtils.base64ToPath(this@PlayerListActivity, player.photoBase64, this.id)
-                        if (savedPath != null) this.photoUri = savedPath
-                    }
+                    if (resolvedPhoto != null) this.photoUri = resolvedPhoto
                 }
             } else {
                 // NEW: Create a new local entry for this gully (Does not affect other gullies)
@@ -469,15 +473,16 @@ class PlayerListActivity : BaseActivity() {
                     this.globalId = originalGlobalId
                     this.gullyId = gId
                     this.createdAt = System.currentTimeMillis()
-                    if (!this.photoBase64.isNullOrEmpty()) {
-                        val savedPath = PhotoUtils.base64ToPath(this@PlayerListActivity, this.photoBase64, this.id)
-                        if (savedPath != null) this.photoUri = savedPath
-                    }
+                    if (resolvedPhoto != null) this.photoUri = resolvedPhoto
                 }
             }
 
             db.playerDao().insertPlayer(finalPlayer)
-            GullySyncManager.syncPlayerToCloud(gId, finalPlayer)
+            if (finalPlayer.photoUri.isNotEmpty()) {
+                PhotoUtils.propagatePlayerPhoto(this@PlayerListActivity, finalPlayer, finalPlayer.photoUri)
+            } else {
+                GullySyncManager.syncPlayerToCloud(gId, finalPlayer)
+            }
 
             runOnUiThread {
                 val msg = if (existingInGully != null) "Updated ${player.name} in this League!" else "Imported ${player.name} to this League!"
@@ -573,12 +578,10 @@ class PlayerListActivity : BaseActivity() {
 
             db.playerDao().insertPlayer(finalEntity)
             
-            // CLOUD SYNC
-            GullySyncManager.syncPlayerToCloud(gId, finalEntity)
-
-            // CLOUD SYNC: Player Profile
-            val gId = GullySyncManager.getCurrentGullyId(applicationContext)
-            if (gId != null) {
+            // CLOUD SYNC & PHOTO PROPAGATION
+            if (!photoUri.isNullOrEmpty()) {
+                PhotoUtils.propagatePlayerPhoto(this@PlayerListActivity, finalEntity, finalEntity.photoUri)
+            } else {
                 GullySyncManager.syncPlayerToCloud(gId, finalEntity)
             }
 
@@ -622,40 +625,50 @@ class PlayerListActivity : BaseActivity() {
             val df = SimpleDateFormat("MMM dd, yyyy", Locale.getDefault())
             holder.joined.text = "Joined: ${df.format(Date(p.createdAt))}"
 
-            val rawPhotoTarget: String = when {
+            val photoTarget: String = when {
+                !p.photoUri.isNullOrEmpty() && (!p.photoUri.startsWith("/") || File(p.photoUri.removePrefix("file://")).exists()) -> p.photoUri
                 !p.photoUrl.isNullOrEmpty() -> p.photoUrl
-                !p.photoUri.isNullOrEmpty() -> p.photoUri
                 else -> ""
             }
 
-            val photoTarget: String = if (rawPhotoTarget.isNotEmpty()) {
-                if (rawPhotoTarget.startsWith("/") || rawPhotoTarget.startsWith("file://")) {
-                    val cleanPath = rawPhotoTarget.removePrefix("file://")
-                    if (File(cleanPath).exists()) rawPhotoTarget else (p.photoUrl.takeIf { !it.isNullOrEmpty() } ?: "")
-                } else {
-                    rawPhotoTarget
-                }
+            val cleanPath = photoTarget.removePrefix("file://")
+            val targetKey = if (cleanPath.startsWith("/")) {
+                val f = File(cleanPath)
+                if (f.exists()) "${cleanPath}_${f.lastModified()}" else photoTarget
             } else {
-                ""
+                photoTarget
             }
 
+            val currentLoadedKey = holder.photo.tag as? String
+            val isSameTarget = (currentLoadedKey == targetKey)
+
             if (photoTarget.isNotEmpty() && !isFinishing && !isDestroyed) {
-                try {
-                    var req = Glide.with(holder.itemView.context)
-                        .load(photoTarget)
-                        .signature(ObjectKey("${p.id}_${p.lastSyncedAt}_${photoTarget.hashCode()}"))
-                        .error(R.drawable.ic_person_placeholder)
+                if (isSameTarget && holder.photo.drawable != null) {
+                    // Photo is already loaded and identical; keep it with zero re-loading overhead
+                } else {
+                    holder.photo.tag = targetKey
+                    try {
+                        val model: Any = if (cleanPath.startsWith("/")) File(cleanPath) else photoTarget
 
-                    if (holder.photo.drawable == null) {
-                        req = req.placeholder(R.drawable.ic_person_placeholder)
+                        var req = Glide.with(holder.itemView.context)
+                            .load(model)
+                            .diskCacheStrategy(DiskCacheStrategy.ALL)
+                            .skipMemoryCache(false)
+                            .error(R.drawable.ic_person_placeholder)
+                            .dontAnimate()
+
+                        if (holder.photo.drawable != null) {
+                            req = req.placeholder(holder.photo.drawable)
+                        }
+
+                        req.into(holder.photo)
+                    } catch (_: Exception) {
+                        Glide.with(holder.itemView.context).clear(holder.photo)
+                        holder.photo.setImageResource(R.drawable.ic_person_placeholder)
                     }
-
-                    req.into(holder.photo)
-                } catch (_: Exception) {
-                    Glide.with(holder.itemView.context).clear(holder.photo)
-                    holder.photo.setImageResource(R.drawable.ic_person_placeholder)
                 }
             } else {
+                holder.photo.tag = null
                 Glide.with(holder.itemView.context).clear(holder.photo)
                 holder.photo.setImageResource(R.drawable.ic_person_placeholder)
             }

@@ -69,3 +69,15 @@ val MIGRATION_14_15 = object : Migration(14, 15) {
         }
     }
 }
+
+// Migration from version 15 to 16: Add foursConceded column to player_match_stats table
+val MIGRATION_15_16 = object : Migration(15, 16) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        try {
+            db.execSQL("ALTER TABLE player_match_stats ADD COLUMN foursConceded INTEGER NOT NULL DEFAULT 0")
+        } catch (_: Exception) {
+            // Column may already exist
+        }
+    }
+}
+

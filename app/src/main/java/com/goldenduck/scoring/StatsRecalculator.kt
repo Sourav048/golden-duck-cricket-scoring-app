@@ -150,12 +150,14 @@ object StatsRecalculator {
                 // Batting
                 batsman.ballsFaced += if (b.type != BallType.WIDE) 1 else 0
                 batsman.runsScored += b.batRuns
-                if (b.isBoundary && b.overthrowRuns == 0) {
-                    if (b.batRuns == 4) batsman.fours++
-                    else if (b.batRuns == 6) {
-                        batsman.sixes++
-                        bowler.sixesConceded++
-                    }
+                val isFourBoundary = (b.isBoundary || (!b.isWicket && (b.type == null || b.type == BallType.NORMAL || b.type == BallType.NO_BALL))) && (b.batRuns == 4 || b.runs == 4) && b.overthrowRuns == 0
+                val isSixBoundary = (b.isBoundary || (!b.isWicket && (b.type == null || b.type == BallType.NORMAL || b.type == BallType.NO_BALL))) && (b.batRuns == 6 || b.runs == 6) && b.overthrowRuns == 0
+                if (b.batRuns == 4 && isFourBoundary) {
+                    batsman.fours++
+                    bowler.foursConceded++
+                } else if (b.batRuns == 6 && isSixBoundary) {
+                    batsman.sixes++
+                    bowler.sixesConceded++
                 }
     
                 // Bowling
@@ -387,11 +389,49 @@ object StatsRecalculator {
                     }
                     Log.d("DeduplicateStats", "Cleaned up ${idsToDelete.size} duplicate player match stat records.")
                 }
+                backfillFoursConcededSync(context)
                 onComplete?.invoke()
             } catch (e: Exception) {
                 Log.e("DeduplicateStats", "Error cleaning duplicate stats: ${e.message}")
                 onComplete?.invoke()
             }
+        }
+    }
+
+    fun backfillFoursConcededSync(context: Context) {
+        val prefs = context.getSharedPreferences("stats_prefs", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("fours_conceded_backfilled_v2", false)) return
+        try {
+            val db = AppDatabase.getInstance(context)
+            val matches = db.matchDao().getAllMatches()?.filterNotNull() ?: return
+            for (match in matches) {
+                val allBalls = (match.ballsJson1?.filterNotNull().orEmpty() + match.ballsJson2?.filterNotNull().orEmpty())
+                if (allBalls.isEmpty()) continue
+                val stats = db.statsDao().getStatsByMatch(match.id)?.filterNotNull() ?: emptyList()
+                if (stats.isEmpty()) continue
+
+                for (s in stats) {
+                    val pName = s.playerName ?: ""
+                    val pId = s.playerId
+                    var foursCount = 0
+                    for (b in allBalls) {
+                        val isBowler = (pId != null && b.bowlerId == pId) ||
+                                (pName.isNotBlank() && PlayerNameNormalizer.areNamesMatching(b.bowlerName, pName))
+
+                        val isFour = (b.isBoundary || (!b.isWicket && (b.type == null || b.type == BallType.NORMAL || b.type == BallType.NO_BALL))) && (b.batRuns == 4 || b.runs == 4) && b.overthrowRuns == 0
+                        if (isBowler && isFour) {
+                            foursCount++
+                        }
+                    }
+                    if (s.foursConceded != foursCount) {
+                        s.foursConceded = foursCount
+                        db.statsDao().insertStat(s)
+                    }
+                }
+            }
+            prefs.edit().putBoolean("fours_conceded_backfilled_v2", true).apply()
+        } catch (e: Exception) {
+            Log.e("BackfillFours", "Error backfilling fours conceded: ${e.message}")
         }
     }
 

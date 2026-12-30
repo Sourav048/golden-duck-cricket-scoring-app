@@ -346,6 +346,7 @@ class AiFunctionRegistry(private val db: AppDatabase) {
                     "wickets" to s.wicketsTaken,
                     "maidens" to s.maidens,
                     "hattricks" to s.hattricks,
+                    "foursConceded" to s.foursConceded,
                     "sixesConceded" to s.sixesConceded,
                     "dotBalls" to s.dotBalls
                 ),

@@ -221,23 +221,12 @@ class PlayerDetailsActivity : BaseActivity() {
         })
 
         TabLayoutMediator(tabLayoutStats, viewPagerStats) { tab, position ->
-            when (position) {
-                0 -> {
-                    tab.text = "Batting"
-                    tab.setIcon(R.drawable.ic_stat_bat)
-                }
-                1 -> {
-                    tab.text = "Bowling"
-                    tab.setIcon(R.drawable.ic_stat_ball)
-                }
-                2 -> {
-                    tab.text = "Fielding"
-                    tab.setIcon(R.drawable.ic_stat_fielding)
-                }
-                3 -> {
-                    tab.text = "Matches"
-                    tab.setIcon(R.drawable.ic_card_history)
-                }
+            tab.text = when (position) {
+                0 -> "Batting"
+                1 -> "Bowling"
+                2 -> "Fielding"
+                3 -> "Matches"
+                else -> ""
             }
         }.attach()
     }
@@ -245,6 +234,7 @@ class PlayerDetailsActivity : BaseActivity() {
     private fun loadPlayerData() {
         StatsRecalculator.cleanDuplicateMatchStats(this) {
             AppDatabase.ioExecutor.execute {
+                PhotoUtils.syncAllPlayerPhotos(this@PlayerDetailsActivity)
                 val player = db?.playerDao()?.getPlayerById(playerId)
                 currentPlayer = player
             
@@ -468,6 +458,9 @@ class PlayerDetailsActivity : BaseActivity() {
         val isDark = ThemeManager.isDarkMode(this)
         val activeTextColor = if (isDark) Color.parseColor("#0F172A") else Color.WHITE
         val inactiveTextColor = if (isDark) Color.parseColor("#94A3B8") else Color.parseColor("#64748B")
+
+        btnBat?.tag = "custom_color"
+        btnBowl?.tag = "custom_color"
 
         if (isBatting) {
             btnBat?.setTextColor(activeTextColor)
@@ -1131,6 +1124,7 @@ class PlayerDetailsActivity : BaseActivity() {
                     player.jerseyNumber = j
                     
                     // FIX: Ensure photo is saved to internal storage if it's a new URI
+                    val photoUpdated = (pendingPhotoUri != null)
                     pendingPhotoUri?.let { uriStr ->
                         player.lastSyncedAt = System.currentTimeMillis()
                         if (uriStr.startsWith("content://") || uriStr.startsWith("file://")) {
@@ -1146,7 +1140,11 @@ class PlayerDetailsActivity : BaseActivity() {
                         }
                     }
 
-                    db?.playerDao()?.updatePlayer(player)
+                    if (photoUpdated) {
+                        PhotoUtils.propagatePlayerPhoto(this@PlayerDetailsActivity, player, player.photoUri)
+                    } else {
+                        db?.playerDao()?.updatePlayer(player)
+                    }
 
                     if (nameChanged) {
                         runOnUiThread {
@@ -1529,7 +1527,7 @@ class PlayerDetailsActivity : BaseActivity() {
         var totalSecsBatting = 0L
 
         var wInns = 0; var wkts = 0; var rCon = 0; var bBowl = 0
-        var hats = 0; var maidensTotal = 0; var sixesGiven = 0
+        var hats = 0; var maidensTotal = 0; var sixesGiven = 0; var foursGiven = 0
         var dotsTotal = 0; var extrasTotal = 0
         var widesTotal = 0; var noBallsTotal = 0
         var w2 = 0; var w3 = 0; var w4 = 0; var w5 = 0; var bbiW = 0; var bbiR = 0
@@ -1600,6 +1598,7 @@ class PlayerDetailsActivity : BaseActivity() {
             if (didBowl) {
                 wInns++; wkts += s.wicketsTaken; rCon += s.runsConceded; bBowl += s.ballsBowled
                 hats += s.hattricks; maidensTotal += s.maidens; sixesGiven += s.sixesConceded
+                foursGiven += s.foursConceded
                 dotsTotal += s.dotBalls; extrasTotal += (s.widesConceded + s.noBallsConceded)
                 widesTotal += s.widesConceded; noBallsTotal += s.noBallsConceded
                 if (s.wicketsTaken >= 5) w5++ else if (s.wicketsTaken == 4) w4++ else if (s.wicketsTaken == 3) w3++ else if (s.wicketsTaken == 2) w2++
@@ -1660,10 +1659,11 @@ class PlayerDetailsActivity : BaseActivity() {
         val wktsPerMatch = if (m > 0) wkts.toDouble() / m else 0.0
         val ballsPerSix = if (sixesGiven > 0) bBowl.toDouble() / sixesGiven else 0.0
 
-        val totalBoundaryBallsConceded = bowlFoursConceded + sixesGiven
+        val totalFoursGiven = maxOf(foursGiven, bowlFoursConceded)
+        val totalBoundaryBallsConceded = totalFoursGiven + sixesGiven
         val bndryConcededPct = if (bBowl > 0) (totalBoundaryBallsConceded.toDouble() / bBowl) * 100.0 else 0.0
         val wktsPerInns = if (wInns > 0) wkts.toDouble() / wInns else 0.0
-        val bndryRunsConceded = (bowlFoursConceded * 4) + (sixesGiven * 6)
+        val bndryRunsConceded = (totalFoursGiven * 4) + (sixesGiven * 6)
 
         // Batting Standard
         setBox(R.id.boxBatMatches, "MATCHES", m.toString())
@@ -1713,6 +1713,7 @@ class PlayerDetailsActivity : BaseActivity() {
         setBox(R.id.boxBowl4w, "4W HAUL", w4.toString())
         setBox(R.id.boxBowl5w, "5W HAUL", w5.toString())
         setBox(R.id.boxBowlHattricks, "HAT-TRICKS", hats.toString())
+        setBox(R.id.boxBowlFoursConceded, "4S GIVEN", totalFoursGiven.toString())
         setBox(R.id.boxBowlSixesConceded, "6S GIVEN", sixesGiven.toString())
 
         // Bowling Advanced

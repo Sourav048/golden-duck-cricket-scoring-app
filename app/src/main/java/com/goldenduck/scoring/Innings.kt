@@ -100,7 +100,7 @@ class Innings {
             batsmanId = p.id.takeIf { sName == p.name }
             nonStrikerId = p.id.takeIf { nsName == p.name }
             wicketDetail = WicketDetail(
-                dismissedPlayerId = p.id!!,
+                dismissedPlayerId = p.id ?: "local_${java.util.UUID.randomUUID()}",
                 dismissalType = if (isWicket) DismissalType.RETIRED_OUT else DismissalType.RETIRED_HURT
             )
         }
@@ -469,9 +469,12 @@ class Innings {
             if (isWicket) {
                 if (wicketDetail != null) {
                     this.dismissalInfo = wicketDetail.toDisplayString { id -> 
-                        playerNameResolver?.invoke(id) ?: run {
+                        val resolved = playerNameResolver?.invoke(id)
+                        if (!resolved.isNullOrEmpty() && !resolved.startsWith("local_")) {
+                            resolved
+                        } else {
                             if (id == batsman.id) batsman.name ?: id 
-                            else if (id == bowler.id) bowler.name ?: id 
+                            else if (id == bowler.id || id == wicketDetail.bowlerId) bowler.name ?: id 
                             else if (id == nonStriker?.id) nonStriker.name ?: id 
                             else id
                         }

@@ -222,6 +222,10 @@ object StatTooltipHelper {
             "HAT-TRICKS",
             "Taking 3 consecutive wickets on 3 successive deliveries."
         ),
+        R.id.boxBowlFoursConceded to StatExplanation(
+            "4s CONCEDED",
+            "Total boundaries (fours) hit off this bowler's deliveries."
+        ),
         R.id.boxBowlSixesConceded to StatExplanation(
             "6s CONCEDED",
             "Total maximums hit off this bowler's deliveries."

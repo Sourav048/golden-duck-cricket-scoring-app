@@ -43,8 +43,12 @@ class TeamOversListFragment : Fragment() {
         val act = activity as? ScoringProvider ?: return
         val m = act.match ?: return
 
-        // Determine which innings to show based on index
-        val targetInnings = if (inningsIndex == 0) m.firstInnings else m.secondInnings
+        // Determine which innings to show based on index (0,1 = main innings, >=2 = Super Over innings)
+        val targetInnings = when (inningsIndex) {
+            0 -> m.firstInnings
+            1 -> m.secondInnings
+            else -> SuperOverHelper.getOrderedSuperOverInnings(m).getOrNull(inningsIndex - 2)?.innings
+        }
 
         if (targetInnings == null || targetInnings.balls.isEmpty()) {
             tvEmpty?.visibility = View.VISIBLE
@@ -208,6 +212,12 @@ class TeamOversListFragment : Fragment() {
 
             holder.layoutBalls.removeAllViews()
             o.balls.forEach { b ->
+                val isRetirement = b.dismissalInfo?.contains("retired", ignoreCase = true) == true ||
+                    b.wicketDetail?.dismissalType == DismissalType.RETIRED_HURT ||
+                    b.wicketDetail?.dismissalType == DismissalType.RETIRED_OUT
+                if (b.type == BallType.PENALTY && b.runs <= 0 && !isRetirement) {
+                    return@forEach
+                }
                 val frame = createBallView(b)
                 holder.layoutBalls.addView(frame)
             }

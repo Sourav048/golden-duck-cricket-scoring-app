@@ -479,9 +479,9 @@ class LeaderboardActivity : BaseActivity() {
             try {
                 val sigKey = if (cleanPath.startsWith("/")) {
                     val f = File(cleanPath)
-                    if (f.exists()) "${stat.playerId}_${f.lastModified()}_${f.length()}" else "${stat.playerId}_${photoUri.hashCode()}"
+                    if (f.exists()) "${stat.playerId}_${f.lastModified()}_${f.length()}" else "${stat.playerId}_${stat.lastSyncedAt}_${photoUri.hashCode()}"
                 } else {
-                    "${stat.playerId}_${photoUri.hashCode()}"
+                    "${stat.playerId}_${stat.lastSyncedAt}_${photoUri.hashCode()}"
                 }
 
                 Glide.with(this)
@@ -521,6 +521,7 @@ class LeaderboardActivity : BaseActivity() {
             "Most 2 Wicket Hauls" -> "2+ wickets in an innings"
             "Most 3 Wicket Hauls" -> "3+ wickets in an innings"
             "Most 5 Wicket Hauls" -> "5+ wickets in an innings"
+            "Most 4s Conceded" -> "Fours conceded by bowler"
             "Most 6s Conceded" -> "Sixes conceded by bowler"
 
             "Most Catches" -> "Top catches taken"
@@ -544,7 +545,7 @@ class LeaderboardActivity : BaseActivity() {
 
             "Most Wickets", "Most 2 Wicket Hauls", "Most 3 Wicket Hauls", "Most 5 Wicket Hauls" -> R.drawable.ic_stat_ball
             "Best Bowling Figure", "Overall Rankings", "Batting Rankings", "Bowling Rankings" -> R.drawable.ic_trophy
-            "Best Bowling Average", "Most 6s Conceded" -> R.drawable.ic_stat_target
+            "Best Bowling Average", "Most 4s Conceded", "Most 6s Conceded" -> R.drawable.ic_stat_target
             "Best Economy", "Most Catches", "Most Stumpings", "Most Run Outs" -> R.drawable.ic_stat_fielding
             else -> R.drawable.ic_trophy
         }
@@ -598,7 +599,7 @@ class LeaderboardActivity : BaseActivity() {
                 )
             }
             "Most Wickets", "Best Bowling Figure", "Most 2 Wicket Hauls",
-            "Most 3 Wicket Hauls", "Most 5 Wicket Hauls", "Most 6s Conceded" -> if (isDark) {
+            "Most 3 Wicket Hauls", "Most 5 Wicket Hauls", "Most 4s Conceded", "Most 6s Conceded" -> if (isDark) {
                 CategoryStyle(
                     bg = Color.parseColor("#26F87171"),
                     stroke = Color.parseColor("#F87171"),
@@ -682,6 +683,7 @@ class LeaderboardActivity : BaseActivity() {
             "Best Economy" -> "econ"
             "Most Hattricks" -> "hat-tricks"
             "Most 2 Wicket Hauls", "Most 3 Wicket Hauls", "Most 5 Wicket Hauls" -> "hauls"
+            "Most 4s Conceded" -> "fours"
             "Most 6s Conceded" -> "sixes"
             "Most Catches" -> "catches"
             "Most Stumpings" -> "stumpings"

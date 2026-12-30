@@ -80,6 +80,28 @@ class LiveScoringFragment : Fragment() {
         recentBallsLayout = v.findViewById(R.id.recentBallsContainer)
         lottieCelebration = v.findViewById(R.id.lottieCelebration)
 
+        val layoutNormalOverSummary = v.findViewById<View>(R.id.layoutNormalOverSummary)
+        val scrollSuperOverTracker = v.findViewById<android.widget.HorizontalScrollView>(R.id.scrollSuperOverTracker)
+        val layoutSuperOverBalls = v.findViewById<LinearLayout>(R.id.layoutSuperOverBalls)
+
+        if (SuperOverHelper.state.isSuperOverActive) {
+            layoutNormalOverSummary?.visibility = View.GONE
+            scrollSuperOverTracker?.visibility = View.VISIBLE
+            context?.let { ctx ->
+                if (layoutSuperOverBalls != null && scrollSuperOverTracker != null) {
+                    SuperOverHelper.renderSuperOverBallBlocks(
+                        ctx,
+                        layoutSuperOverBalls,
+                        scrollSuperOverTracker,
+                        SuperOverHelper.state.currentOverEvents
+                    )
+                }
+            }
+        } else {
+            layoutNormalOverSummary?.visibility = View.VISIBLE
+            scrollSuperOverTracker?.visibility = View.GONE
+        }
+
         rvCommentary = v.findViewById(R.id.rvCommentary)
         rvCommentary?.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(context)
 
@@ -149,11 +171,32 @@ class LiveScoringFragment : Fragment() {
         })
 
         viewModel.overBalls.observe(viewLifecycleOwner, Observer { balls: MutableList<String?>? ->
-            recentBallsLayout?.removeAllViews()
-            balls?.forEach { event ->
-                if (event != null) {
-                    val ballView = createRecentBallView(event)
-                    recentBallsLayout?.addView(ballView)
+            val layoutNormalOverSummary = view?.findViewById<View>(R.id.layoutNormalOverSummary)
+            val scrollSuperOverTracker = view?.findViewById<android.widget.HorizontalScrollView>(R.id.scrollSuperOverTracker)
+            val layoutSuperOverBalls = view?.findViewById<LinearLayout>(R.id.layoutSuperOverBalls)
+
+            if (SuperOverHelper.state.isSuperOverActive) {
+                layoutNormalOverSummary?.visibility = View.GONE
+                scrollSuperOverTracker?.visibility = View.VISIBLE
+                val ctx = context
+                if (ctx != null && layoutSuperOverBalls != null && scrollSuperOverTracker != null) {
+                    val events = balls?.filterNotNull() ?: emptyList()
+                    SuperOverHelper.renderSuperOverBallBlocks(
+                        ctx,
+                        layoutSuperOverBalls,
+                        scrollSuperOverTracker,
+                        events
+                    )
+                }
+            } else {
+                layoutNormalOverSummary?.visibility = View.VISIBLE
+                scrollSuperOverTracker?.visibility = View.GONE
+                recentBallsLayout?.removeAllViews()
+                balls?.forEach { event ->
+                    if (event != null) {
+                        val ballView = createRecentBallView(event)
+                        recentBallsLayout?.addView(ballView)
+                    }
                 }
             }
         })
@@ -169,7 +212,9 @@ class LiveScoringFragment : Fragment() {
         popup.menu.add("Retired Hurt")
         popup.menu.add("Retired Out")
         popup.menu.add("Penalty")
-        popup.menu.add("Apply DLS")
+        if (!SuperOverHelper.state.isSuperOverActive) {
+            popup.menu.add("Apply DLS")
+        }
         popup.menu.add("Resume Later")
         popup.menu.add("Abandon the Match")
 
@@ -289,13 +334,26 @@ class LiveScoringFragment : Fragment() {
         btnScoreGuard.setOnClickListener {
             val provider = activity as? ScoringProvider
             if (provider != null) {
+                val innings = provider.match?.currentInnings
+                if (innings != null && innings.balls.isEmpty()) {
+                    (activity as? MainActivity)?.let { mainAct ->
+                        mainAct.isOverCompleteDialogShowing = false
+                        mainAct.isOverTransitionPending = false
+                    }
+                }
                 if (provider.isOverCompleteDialogShowing || provider.isOverTransitionPending || provider.isBatsmanReplacementPending || provider.striker?.isOut == true || (provider.nonStriker != null && provider.nonStriker!!.isOut)) {
                     return@setOnClickListener
                 }
-                val result = provider.calculateMatchResult()
-                // If a winner is declared, or it's a tie, the match is over -> LOCK GUARD
-                if (result != null && result != "IN-PROGRESS" && result != "LIVE" && !result.contains("FIRST INNINGS OVER")) {
-                    return@setOnClickListener
+                if (SuperOverHelper.state.isSuperOverActive) {
+                    if (innings?.isComplete == true) {
+                        return@setOnClickListener
+                    }
+                } else {
+                    val result = provider.calculateMatchResult()
+                    // If a winner is declared, or it's a tie, the match is over -> LOCK GUARD
+                    if (result != null && result != "IN-PROGRESS" && result != "LIVE" && !result.contains("FIRST INNINGS OVER")) {
+                        return@setOnClickListener
+                    }
                 }
             }
             btnScoreGuard.visibility = View.GONE
@@ -481,7 +539,40 @@ class LiveScoringFragment : Fragment() {
             val teamADiff = m.teamAPlayerCount - m.teamBPlayerCount
             val initialImbalance = teamADiff * 2
 
-            if (m.secondInnings == null) {
+            if (SuperOverHelper.state.isSuperOverActive) {
+                val totalBalls = 6
+                if (SuperOverHelper.state.superOverInningsNumber == 1) {
+                    if (innings.legalBalls > 0) {
+                        val crr = innings.currentRunRate
+                        val progress = innings.legalBalls.toDouble() / totalBalls
+                        val crrBonus = (crr - 10.0) * 3.5
+                        val expectedWicketRatio = progress * 0.6
+                        val actualWicketRatio = innings.totalWickets.toDouble() / max(innings.maxWickets, 1)
+                        val wicketPressure = (actualWicketRatio - expectedWicketRatio) * 40
+                        prob = 50 + crrBonus.toInt() - wicketPressure.toInt()
+                    }
+                } else {
+                    val target = innings.target ?: (SuperOverHelper.state.superOver1stInningsRuns + 1)
+                    val current = innings.totalRuns
+                    val needed = target - current
+                    val ballsLeft = totalBalls - innings.legalBalls
+                    val wicketsLeft = max(innings.maxWickets - innings.totalWickets, 0)
+                    val maxW = max(innings.maxWickets, 1)
+
+                    if (current >= target) prob = 100
+                    else if (wicketsLeft <= 0 || ballsLeft <= 0) prob = 0
+                    else {
+                        val rrr = needed.toDouble() / max(ballsLeft, 1) * 6
+                        val ballsProgress = (totalBalls - ballsLeft).toDouble() / totalBalls
+                        val rrrWeight = 5.0 + (ballsProgress * 5.0)
+                        val rrrPressure = (rrr - 10.0) * rrrWeight
+                        val wicketResRatio = wicketsLeft.toDouble() / maxW
+                        val ballsResRatio = ballsLeft.toDouble() / totalBalls
+                        val resourceGapBonus = (wicketResRatio - ballsResRatio) * 35
+                        prob = 50 - rrrPressure.toInt() + resourceGapBonus.toInt()
+                    }
+                }
+            } else if (m.secondInnings == null) {
                 if (innings.legalBalls > 0) {
                     val crr = innings.currentRunRate
                     val progress = innings.legalBalls.toDouble() / max(m.totalOvers * 6, 1)
@@ -514,7 +605,7 @@ class LiveScoringFragment : Fragment() {
                 }
             }
 
-            val isTeamABatting = innings.battingTeam == m.teamA
+            val isTeamABatting = innings.battingTeam.equals(m.teamA, ignoreCase = true)
             if (isTeamABatting) prob += initialImbalance
             else prob -= initialImbalance
 
@@ -554,6 +645,30 @@ class LiveScoringFragment : Fragment() {
         val isInningsComplete = innings.isComplete
         val isFirstInnings = act?.match?.secondInnings == null
         val isMatchComplete = innings.isComplete && !isFirstInnings
+
+        if (SuperOverHelper.state.isSuperOverActive) {
+            v.findViewById<View>(R.id.btnFinishMatch).visibility = View.GONE
+            if (SuperOverHelper.state.superOverInningsNumber == 1 && isInningsComplete) {
+                btnNextInnings?.visibility = View.VISIBLE
+                btnNextInnings?.text = getString(R.string.btn_start_2nd_innings)
+                btnNextInnings?.setOnClickListener {
+                    (act as? MainActivity)?.let { SuperOverHelper.startSuperOverSecondInnings(it) }
+                }
+                setButtonsEnabled(false)
+                lockScoring("FIRST INNINGS OVER")
+                return
+            } else if (SuperOverHelper.state.superOverInningsNumber == 2 && isInningsComplete) {
+                btnNextInnings?.visibility = View.GONE
+                setButtonsEnabled(false)
+                lockScoring(act?.calculateMatchResult()?.uppercase())
+                return
+            }
+            btnNextInnings?.visibility = View.GONE
+            btnNextInnings?.setOnClickListener { act?.startNextInnings() }
+            setButtonsEnabled(true)
+            if (act?.isScorer == true) lockScoring(null)
+            return
+        }
 
         // Awaiting Players: 2nd innings started, but no players selected yet.
         val isAwaitingPlayers = !isFirstInnings && innings.balls.isEmpty() && striker == null

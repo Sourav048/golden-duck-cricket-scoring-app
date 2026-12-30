@@ -124,4 +124,13 @@
     <string name="no_players_found">No players found.</string>
     <string name="tap_to_build_squad">Tap + to build your squad.</string>
     <string name="add_new_player">Add New Player</string>
+    <string name="accept_tie">Accept TIE</string>
+    <string name="continue_with_super_over">Continue with Super Over</string>
+    <string name="confirm_tie_title">Finish Match as Tie?</string>
+    <string name="confirm_tie_message">Do you want to finish the match as MATCH TIED?</string>
+    <string name="yes">Yes</string>
+    <string name="dismiss">Dismiss</string>
+    <string name="which_team_bats_first">Which team Bats First</string>
+    <string name="proceed">Proceed</string>
+    <string name="working_on_it">Working on it..</string>
 </resources>

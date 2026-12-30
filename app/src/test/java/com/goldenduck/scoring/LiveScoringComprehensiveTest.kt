@@ -809,6 +809,8 @@ class LiveScoringComprehensiveTest {
             dotBalls = 14
             widesConceded = 2
             noBallsConceded = 1
+            sixesConceded = 2
+            foursConceded = 5
             catches = 2
             stumpings = 1
             runOuts = 1
@@ -838,6 +840,8 @@ class LiveScoringComprehensiveTest {
         assertEquals(14, statEntity.dotBalls)
         assertEquals(2, statEntity.widesConceded)
         assertEquals(1, statEntity.noBallsConceded)
+        assertEquals(2, statEntity.sixesConceded)
+        assertEquals(5, statEntity.foursConceded)
 
         // Fielding
         assertEquals("Catches must transfer accurately to entity", 2, statEntity.catches)
@@ -850,8 +854,33 @@ class LiveScoringComprehensiveTest {
         assertEquals(player.name, restoredPlayer.name)
         assertEquals(player.runsScored, restoredPlayer.runsScored)
         assertEquals(player.wicketsTaken, restoredPlayer.wicketsTaken)
+        assertEquals(player.sixesConceded, restoredPlayer.sixesConceded)
+        assertEquals(player.foursConceded, restoredPlayer.foursConceded)
         assertEquals(player.catches, restoredPlayer.catches)
         assertEquals(player.stumpings, restoredPlayer.stumpings)
         assertEquals(player.runOuts, restoredPlayer.runOuts)
+    }
+
+    @Test
+    fun testHistoricalBallWithoutIsBoundary_correctlyCountsFoursConceded() {
+        val innings = Innings("Team A", "Team B", 20, 10)
+        val batter = Player("Batter A").apply { id = "bat-1" }
+        val bowler = Player("Sourav Sharma").apply { id = "bowl-1" }
+
+        // Simulate an older match ball where isBoundary was not recorded
+        val historicalFour = Ball(4, BallType.NORMAL, false, "Batter A", "Sourav Sharma", 4, isBoundary = false)
+        innings.balls.add(historicalFour)
+
+        val namesMap = mapOf("bat-1" to "Batter A", "bowl-1" to "Sourav Sharma")
+        val playersMap = mutableMapOf("Batter A" to batter, "Sourav Sharma" to bowler)
+
+        StatsRecalculator.processInnings(
+            innings,
+            getP = { name -> playersMap.getOrPut(name ?: "") { Player(name) } },
+            resolveNameFromId = { id -> namesMap[id] ?: id }
+        )
+
+        val recalcBowler = playersMap["Sourav Sharma"]!!
+        assertEquals("Bowler foursConceded should be 1 even without isBoundary flag", 1, recalcBowler.foursConceded)
     }
 }

@@ -2,6 +2,7 @@ package com.goldenduck.scoring
 
 import android.content.Context
 import android.util.Log
+import com.google.firebase.messaging.FirebaseMessaging
 import com.onesignal.OneSignal
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -30,14 +31,38 @@ object LeagueNotificationManager {
     }
 
     /**
-     * Subscribes the user to a specific league tag ("league_<id>" = "1").
+     * Converts any league ID into a safe FCM topic string matching [a-zA-Z0-9-_.~%]+
+     */
+    fun getSafeFcmTopic(leagueId: String): String {
+        val sanitized = leagueId.trim().lowercase()
+            .replace("[^a-zA-Z0-9-_.~%]+".toRegex(), "_")
+        return "league_$sanitized"
+    }
+
+    /**
+     * Subscribes the user to a specific league via FCM Topic and OneSignal tags.
      */
     fun subscribeToLeague(leagueId: String, userId: String? = null, context: Context? = null) {
         if (leagueId.isBlank()) return
         val tag = getCanonicalLeagueTag(leagueId)
+        val fcmTopic = getSafeFcmTopic(leagueId)
         val trimmed = leagueId.trim()
         val effectiveUserId = if (!userId.isNullOrEmpty()) userId else ScoringApp.instance?.getOrCreateUserId()
 
+        // 1. Subscribe to FCM Topic (Unlimited, zero tag caps, native Play Services background wake)
+        try {
+            FirebaseMessaging.getInstance().subscribeToTopic(fcmTopic)
+                .addOnSuccessListener {
+                    Log.d(TAG, "Successfully subscribed to FCM topic: $fcmTopic")
+                }
+                .addOnFailureListener { e ->
+                    Log.w(TAG, "Failed to subscribe to FCM topic $fcmTopic: ${e.message}")
+                }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error subscribing to FCM topic: ${e.message}")
+        }
+
+        // 2. Maintain OneSignal Tags for backward compatibility
         try {
             // Clean up legacy consolidated "leagues" string tag if present
             try { OneSignal.User.removeTag("leagues") } catch (_: Exception) {}
@@ -55,11 +80,27 @@ object LeagueNotificationManager {
     }
 
     /**
-     * Unsubscribes the user from a specific league tag.
+     * Unsubscribes the user from a specific league topic and tag.
      */
     fun unsubscribeFromLeague(leagueId: String, context: Context? = null) {
         if (leagueId.isBlank()) return
         val tag = getCanonicalLeagueTag(leagueId)
+        val fcmTopic = getSafeFcmTopic(leagueId)
+
+        // 1. Unsubscribe from FCM Topic
+        try {
+            FirebaseMessaging.getInstance().unsubscribeFromTopic(fcmTopic)
+                .addOnSuccessListener {
+                    Log.d(TAG, "Unsubscribed from FCM topic: $fcmTopic")
+                }
+                .addOnFailureListener { e ->
+                    Log.w(TAG, "Failed to unsubscribe from FCM topic $fcmTopic: ${e.message}")
+                }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error unsubscribing from FCM topic: ${e.message}")
+        }
+
+        // 2. Remove OneSignal tag
         OneSignal.User.removeTag(tag)
         Log.d(TAG, "Unsubscribed from league tag: $tag")
     }
@@ -89,6 +130,7 @@ object LeagueNotificationManager {
     ) {
         val payload = JSONObject().apply {
             put("leagueId", leagueId)
+            put("fcmTopic", getSafeFcmTopic(leagueId))
             put("title", title)
             put("message", body)
             put("type", "MATCH")
@@ -120,6 +162,7 @@ object LeagueNotificationManager {
             // 1. Target recipient who was mentioned or replied to
             val payloadMentioned = JSONObject().apply {
                 put("leagueId", leagueId)
+                put("fcmTopic", getSafeFcmTopic(leagueId))
                 put("title", recipientLabel)
                 put("message", messageText)
                 put("messageText", messageText)
@@ -136,6 +179,7 @@ object LeagueNotificationManager {
             // 2. Broadcast to everyone else in the league
             val payloadOthers = JSONObject().apply {
                 put("leagueId", leagueId)
+                put("fcmTopic", getSafeFcmTopic(leagueId))
                 put("title", senderName)
                 put("message", messageText)
                 put("messageText", messageText)
@@ -152,6 +196,7 @@ object LeagueNotificationManager {
             // Normal message broadcast
             val payload = JSONObject().apply {
                 put("leagueId", leagueId)
+                put("fcmTopic", getSafeFcmTopic(leagueId))
                 put("title", senderName)
                 put("message", messageText)
                 put("messageText", messageText)
@@ -183,6 +228,7 @@ object LeagueNotificationManager {
                     conn = (URL(RELAY_URL).openConnection() as HttpURLConnection).apply {
                         requestMethod = "POST"
                         setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                        setRequestProperty("User-Agent", "GoldenDuckApp/7.2 (Android; Dalvik/2.1.0)")
                         if (RELAY_SECRET.isNotBlank()) {
                             setRequestProperty("x-relay-secret", RELAY_SECRET)
                         }

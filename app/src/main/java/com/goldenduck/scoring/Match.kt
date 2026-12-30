@@ -21,7 +21,6 @@ class Match {
     var secondInnings: Innings? = null
         private set
     var currentInnings: Innings? = null
-        private set
     var firstInningsStartTime: Long = 0
     var firstInningsEndTime: Long = 0
     var secondInningsStartTime: Long = 0
@@ -40,6 +39,9 @@ class Match {
     var resourcesLostTeam1: Double = 0.0
     var isSharedOver: Boolean = false
     var isStartNotificationSent: Boolean = false
+
+    @Transient
+    var superOverSnapshot: SuperOverSnapshot? = null
 
     constructor()
 
@@ -120,5 +122,10 @@ class Match {
     }
 
     val target: Int
-        get() = revisedTarget ?: secondInnings?.revisedTarget ?: secondInnings?.target ?: (firstInnings?.totalRuns?.plus(1) ?: 0)
+        get() {
+            if (SuperOverHelper.state.isSuperOverActive && SuperOverHelper.state.superOverInningsNumber == 2) {
+                return SuperOverHelper.state.superOverTarget ?: (SuperOverHelper.state.superOver1stInningsRuns + 1)
+            }
+            return revisedTarget ?: secondInnings?.revisedTarget ?: secondInnings?.target ?: (firstInnings?.totalRuns?.plus(1) ?: 0)
+        }
 }

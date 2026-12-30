@@ -106,5 +106,8 @@ class ScoringApp : Application() {
 
         // Auto-fix any existing player photos that were saved sideways in landscape mode
         PhotoUtils.fixAllExistingPhotos(this)
+        AppDatabase.ioExecutor.execute {
+            PhotoUtils.syncAllPlayerPhotos(this)
+        }
     }
 }

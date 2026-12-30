@@ -62,19 +62,15 @@ class MainActivity : BaseActivity(), ScoringProvider {
     private var tvAnalysisLabel: TextView? = null
     private var tvRateValue: TextView? = null
     private var tvRateLabel: TextView? = null
-    private var tvFinalResultBanner: TextView? = null
+    internal var tvFinalResultBanner: TextView? = null
     private var layoutLiveHeader: View? = null
     private var viewPager: ViewPager2? = null
     private var tabLayout: TabLayout? = null
 
     override var match: Match? = null
-        private set
     override var striker: Player? = null
-        private set
     override var nonStriker: Player? = null
-        private set
     override var bowler: Player? = null
-        private set
 
     private var teamAName: String? = null
     private var teamBName: String? = null
@@ -89,7 +85,8 @@ class MainActivity : BaseActivity(), ScoringProvider {
         private set
     override var isRuleOverthrow: Boolean = false
         private set
-    private var ruleEveryPlayerBats = false
+    var ruleEveryPlayerBats = false
+        internal set
 
     override var teamANames: ArrayList<String?>? = null
     override var teamBNames: ArrayList<String?>? = null
@@ -97,7 +94,7 @@ class MainActivity : BaseActivity(), ScoringProvider {
     private var teamBPhotos: ArrayList<String?>? = null
     private var teamAIds: ArrayList<String?>? = null
     private var teamBIds: ArrayList<String?>? = null
-    private val playerStatCache: MutableMap<String?, Player> = HashMap()
+    internal val playerStatCache: MutableMap<String?, Player> = HashMap()
     override val nameToIdMap: MutableMap<String?, String?> = HashMap()
     override val photoMap: MutableMap<String?, String?> = HashMap()
     override val commentary: MutableList<CommentaryEntry?> = ArrayList()
@@ -105,11 +102,11 @@ class MainActivity : BaseActivity(), ScoringProvider {
     private var nextBatsmanIdx = 2
     private var teamABatting = true
     override var isFreeHitActive: Boolean = false
-        private set
+        internal set
     override var isOverCompleteDialogShowing = false
     override var isOverTransitionPending = false
     private var isOverCompleteMaiden = false
-    private var pendingBatsmanReplacementEnd: Boolean? = null
+    internal var pendingBatsmanReplacementEnd: Boolean? = null
     private var activeBatsmanSelectionDialog: androidx.appcompat.app.AlertDialog? = null
     override val isBatsmanReplacementPending: Boolean
         get() = pendingBatsmanReplacementEnd != null
@@ -121,7 +118,7 @@ class MainActivity : BaseActivity(), ScoringProvider {
     private var overBowlerRuns = 0
     private var overWickets = 0
     override val overBallsList: MutableList<String?> = ArrayList()
-    private var currentBowlerInSpell: String? = null
+    internal var currentBowlerInSpell: String? = null
 
     private var liveFragment: LiveScoringFragment? = null
     private var scorecardFragment: ScorecardFragment? = null
@@ -131,13 +128,12 @@ class MainActivity : BaseActivity(), ScoringProvider {
 
     private var currentMatchId: String? = null
     private var currentRevision: Long = 0L
-    private var viewModel: ScoringViewModel? = null
+    var viewModel: ScoringViewModel? = null
     private var db: AppDatabase? = null
     private var isLiveScoringActive = true
     override var isScorer: Boolean = true
         private set
     override var isFinished: Boolean = false
-        private set
     override var isAbandoned: Boolean = false
         private set
 
@@ -271,6 +267,9 @@ class MainActivity : BaseActivity(), ScoringProvider {
         activeOverSummaryDialog = null
         activeBatsmanSelectionDialog?.dismiss()
         activeBatsmanSelectionDialog = null
+        if (isFinishing) {
+            SuperOverHelper.reset()
+        }
         super.onDestroy()
     }
 
@@ -567,6 +566,7 @@ class MainActivity : BaseActivity(), ScoringProvider {
     }
 
     private fun completeInitialization(intent: Intent) {
+        SuperOverHelper.reset()
         // Ensure names are not null and trimmed
         val currentA = ArrayList(teamANames?.mapNotNull { it?.trim() } ?: emptyList())
         val currentB = ArrayList(teamBNames?.mapNotNull { it?.trim() } ?: emptyList())
@@ -696,6 +696,16 @@ class MainActivity : BaseActivity(), ScoringProvider {
 
     private fun syncUnifiedCommentary() {
         val m = match ?: return
+        val hasSuperOver = SuperOverHelper.state.isSuperOverActive ||
+            SuperOverHelper.state.superOverWinner != null ||
+            SuperOverHelper.state.superOver1stInnings != null ||
+            SuperOverHelper.state.superOver2ndInnings != null ||
+            SuperOverHelper.state.allSuperOverInningsHistory.isNotEmpty()
+        if (hasSuperOver) {
+            SuperOverHelper.syncSuperOverCommentary(this)
+            recalculateMatchState()
+            return
+        }
         commentary.clear()
         
         // Add 2nd innings first (most recent)
@@ -723,6 +733,7 @@ class MainActivity : BaseActivity(), ScoringProvider {
             val stats = dbInstance.statsDao().getStatsByMatch(matchId) ?: emptyList()
 
             runOnUiThread {
+                SuperOverHelper.reset()
                 this.match = m
                 this.teamAName = m.teamA
                 this.teamBName = m.teamB
@@ -746,37 +757,75 @@ class MainActivity : BaseActivity(), ScoringProvider {
                 for (s in stats) {
                     if (s == null) continue
                     val p = s.toPlayer()
-                
-                // Restore entry time from database to keep the clock running correctly
-                if (p.name?.trim() == me.currentStrikerName?.trim()) {
-                    p.entryTime = me.strikerEntryTime
-                } else if (p.name?.trim() == me.currentNonStrikerName?.trim()) {
-                    p.entryTime = me.nonStrikerEntryTime
-                } else {
-                    p.entryTime = 0
-                }
-                            // Safety check for dismissal info restoration
+
+                    // Restore entry time from database to keep the clock running correctly
+                    if (p.name?.trim() == me.currentStrikerName?.trim()) {
+                        p.entryTime = me.strikerEntryTime
+                    } else if (p.name?.trim() == me.currentNonStrikerName?.trim()) {
+                        p.entryTime = me.nonStrikerEntryTime
+                    } else {
+                        p.entryTime = 0
+                    }
+                    // Safety check for dismissal info restoration
                     if (p.isOut && (p.dismissalInfo == "not out" || p.dismissalInfo.isNullOrEmpty())) {
                         p.dismissalInfo = "out"
                     }
-                    
+
                     p.name?.trim()?.let { playerStatCache[it] = p }
+                }
+
+                val soSnap = m.superOverSnapshot
+                if (soSnap != null) {
+                    SuperOverHelper.restoreFromSnapshot(
+                        snapshot = soSnap,
+                        mainPlayerStats = playerStatCache,
+                        teamANames = teamANames,
+                        teamBNames = teamBNames,
+                        nameToIdMap = nameToIdMap,
+                        isRuleRunsOnWide = m.ruleRunsOnWide,
+                        isRuleFreeHit = m.ruleFreeHit
+                    )
                 }
 
                 val firstTeam = m.firstInnings?.battingTeam ?: m.teamA
                 teamABatting = (firstTeam == m.teamA)
                 m.secondInnings?.let { teamABatting = (it.battingTeam == m.teamA) }
+                if (SuperOverHelper.state.isSuperOverActive) {
+                    teamABatting = SuperOverHelper.state.battingTeam.equals(m.teamA, ignoreCase = true)
+                }
 
                 val current = m.currentInnings
 
-                syncUnifiedCommentary()
+                if (!me.commentaryJson.isNullOrEmpty()) {
+                    commentary.clear()
+                    commentary.addAll(me.commentaryJson?.filterNotNull() ?: emptyList())
+                    recalculateMatchState()
+                } else {
+                    syncUnifiedCommentary()
+                }
 
                 // Restore active state
                 this.nextBatsmanIdx = me.nextBatsmanIdx
                 this.isFreeHitActive = me.isFreeHitActive
                 this.currentBowlerInSpell = me.currentBowlerInSpell
 
-                if (me.currentStrikerName != null) {
+                if (SuperOverHelper.state.isSuperOverActive && soSnap != null) {
+                    striker = (SuperOverHelper.state.superOverStriker
+                        ?: (soSnap.strikerName ?: me.currentStrikerName)?.let { SuperOverHelper.getOrCreateSuperOverPlayer(this, it) })?.also {
+                        if (soSnap.strikerEntryTime > 0L) it.entryTime = soSnap.strikerEntryTime
+                    }
+                    val nsCandidateName = SuperOverHelper.state.superOverNonStriker?.name
+                        ?: soSnap.nonStrikerName ?: me.currentNonStrikerName
+                    nonStriker = if (!nsCandidateName.isNullOrBlank() && !nsCandidateName.equals(striker?.name, ignoreCase = true)) {
+                        (SuperOverHelper.state.superOverNonStriker
+                            ?: SuperOverHelper.getOrCreateSuperOverPlayer(this, nsCandidateName)).also {
+                            if (soSnap.nonStrikerEntryTime > 0L) it.entryTime = soSnap.nonStrikerEntryTime
+                        }
+                    } else null
+                    bowler = SuperOverHelper.state.superOverBowler
+                        ?: (soSnap.bowlerName ?: me.currentBowlerName)?.let { SuperOverHelper.getOrCreateSuperOverPlayer(this, it) }
+                    SuperOverHelper.syncActivePlayersFromActivity(this)
+                } else if (me.currentStrikerName != null) {
                     striker = getPlayerFromCache(me.currentStrikerName)
                     nonStriker = if (me.currentNonStrikerName != null && me.currentNonStrikerName != me.currentStrikerName) {
                         getPlayerFromCache(me.currentNonStrikerName)
@@ -791,9 +840,9 @@ class MainActivity : BaseActivity(), ScoringProvider {
                     } else null
                 }
 
-                // FIX: Only auto-init if we are in 1st innings. 
+                // FIX: Only auto-init if we are in 1st innings.
                 // 2nd innings should wait for manual trigger if currentStriker is null.
-                if (striker == null && m.secondInnings == null) {
+                if (!SuperOverHelper.state.isSuperOverActive && striker == null && m.secondInnings == null) {
                     initPlayers()
                 } else {
                     // Update entry times to 'now' to resume the clock correctly for ACTIVE players only
@@ -805,33 +854,50 @@ class MainActivity : BaseActivity(), ScoringProvider {
                 }
 
                 reconstructCurrentOverState()
+                if (SuperOverHelper.state.isSuperOverActive) {
+                    SuperOverHelper.state.currentOverEvents.clear()
+                    SuperOverHelper.state.currentOverEvents.addAll(overBallsList.filterNotNull())
+                }
                 recalculateMatchState()
                 if (isScorer) {
-                    saveMatchToDatabase(isFinished = false, isAbandoned = false, isLive = true)
+                    saveMatchToDatabase(isFinished = this.isFinished, isAbandoned = this.isAbandoned, isLive = !this.isFinished && !this.isAbandoned)
                 }
                 updateUI()
+
+                // If resumed right after a tied Super Over before starting the next Super Over, prompt tie/next SO dialog
+                if (isScorer && !this.isFinished && !this.isAbandoned &&
+                    !SuperOverHelper.state.isSuperOverActive &&
+                    SuperOverHelper.state.allSuperOverInningsHistory.isNotEmpty() &&
+                    SuperOverHelper.state.superOverWinner == null &&
+                    m.secondInnings?.isComplete == true
+                ) {
+                    showMatchFinishedDialog()
+                }
             }
         }
     }
 
-    private fun reconstructCurrentOverState(showLastCompletedIfBoundary: Boolean = false) {
+    internal fun reconstructCurrentOverState(showLastCompletedIfBoundary: Boolean = false) {
         val innings = match?.currentInnings ?: return
         overBallsList.clear()
         overRuns = 0
         overWickets = 0
         overBowlerRuns = 0
 
+        val isSuperOver = SuperOverHelper.state.isSuperOverActive
         val totalLegalBalls = innings.legalBalls
         val legalBallsInOver = totalLegalBalls % 6
-        
-        // How many legal balls to skip from the beginning of match to reach the start of THIS over?
-        val legalBallsToSkip = if (legalBallsInOver == 0 && showLastCompletedIfBoundary) {
+
+        // In Super Over (1-over innings), never skip past the 6th ball on boundary.
+        val legalBallsToSkip = if (isSuperOver) {
+            0
+        } else if (legalBallsInOver == 0 && showLastCompletedIfBoundary) {
             (totalLegalBalls - 6).coerceAtLeast(0)
         } else {
             totalLegalBalls - legalBallsInOver
         }
 
-        val maxLegalInOver = if (legalBallsInOver == 0 && showLastCompletedIfBoundary) 6 else Int.MAX_VALUE
+        val maxLegalInOver = if (isSuperOver || !(legalBallsInOver == 0 && showLastCompletedIfBoundary)) Int.MAX_VALUE else 6
 
         var legalBallsFound = 0
         var skipCount = 0
@@ -884,6 +950,8 @@ class MainActivity : BaseActivity(), ScoringProvider {
                     }
                     if (runsRan <= 0) "W" else "${runsRan}W"
                 }
+                b.type == BallType.BYE -> if (b.runs == 0) "." else "${b.runs}B"
+                b.type == BallType.LEG_BYE -> if (b.runs == 0) "." else "${b.runs}LB"
                 b.type == BallType.WIDE -> {
                     val runsRan = b.runs - widePenalty
                     if (runsRan <= 0) "WD" else "${runsRan}WD"
@@ -956,8 +1024,14 @@ class MainActivity : BaseActivity(), ScoringProvider {
         return cachedP
     }
 
-    private fun getPlayerById(id: String?): Player? {
+    internal fun getPlayerById(id: String?): Player? {
         if (id == null) return null
+        if (striker?.id == id) return striker
+        if (nonStriker?.id == id) return nonStriker
+        if (bowler?.id == id) return bowler
+        if (SuperOverHelper.state.isSuperOverActive) {
+            SuperOverHelper.state.superOverPlayerStats.values.find { it.id == id }?.let { return it }
+        }
         val existing = playerStatCache.values.find { it.id == id }
         if (existing != null) return existing
         
@@ -966,6 +1040,24 @@ class MainActivity : BaseActivity(), ScoringProvider {
             return getPlayerFromCache(nameEntry.key)
         }
         return null
+    }
+
+    private fun getActiveBattingNames(): ArrayList<String?>? {
+        return if (SuperOverHelper.state.isSuperOverActive) {
+            val isTeamABatting = SuperOverHelper.state.battingTeam.equals(match?.teamA, ignoreCase = true)
+            if (isTeamABatting) teamANames else teamBNames
+        } else {
+            if (teamABatting) teamANames else teamBNames
+        }
+    }
+
+    private fun getActiveBowlingNames(): ArrayList<String?>? {
+        return if (SuperOverHelper.state.isSuperOverActive) {
+            val isTeamABowling = SuperOverHelper.state.bowlingTeam.equals(match?.teamA, ignoreCase = true)
+            if (isTeamABowling) teamANames else teamBNames
+        } else {
+            if (teamABatting) teamBNames else teamANames
+        }
     }
 
     private fun isInMiddleOfOver(innings: Innings): Boolean {
@@ -1045,7 +1137,13 @@ class MainActivity : BaseActivity(), ScoringProvider {
         bowler?.let { b ->
             if (b.name != currentBowlerInSpell) {
                 val isMidOverReplacement = currentBowlerInSpell != null && isInMiddleOfOver(innings)
-                val oldBowlerObj = if (isMidOverReplacement) getPlayerFromCache(currentBowlerInSpell) else null
+                val oldBowlerObj = if (isMidOverReplacement) {
+                    if (SuperOverHelper.state.isSuperOverActive) {
+                        SuperOverHelper.state.superOverPlayerStats[currentBowlerInSpell!!.trim().lowercase()]
+                    } else {
+                        getPlayerFromCache(currentBowlerInSpell)
+                    }
+                } else null
 
                 val attackMsg = if (isMidOverReplacement && oldBowlerObj != null) {
                     val newBowlerStr = "${b.name} [${b.oversBowledDisplay}-${b.maidens}-${b.runsConceded}-${b.wicketsTaken}]"
@@ -1064,10 +1162,13 @@ class MainActivity : BaseActivity(), ScoringProvider {
         }
 
         bowler?.let { b ->
-            innings.addBall(runs, type, isWicket, batsmanForRecord, b, fielder, manualBatRuns, outPlayer, currentNonStrikerForRecord, wicketDetail, playerNameResolver = { id -> getPlayerById(id)?.name ?: id }, byeRuns = byeRuns, legByeRuns = legByeRuns, overthrowRuns = overthrowRuns, isBoundary = isBoundary)
+            innings.addBall(runs, type, isWicket, batsmanForRecord, b, fielder, manualBatRuns, outPlayer, currentNonStrikerForRecord, wicketDetail, playerNameResolver = { id -> 
+                val p = getPlayerById(id)
+                p?.name ?: (if (id == b.id) b.name else if (id == batsmanForRecord.id) batsmanForRecord.name else null) ?: id
+            }, byeRuns = byeRuns, legByeRuns = legByeRuns, overthrowRuns = overthrowRuns, isBoundary = isBoundary)
         } ?: return
 
-        if (isWicket && wicketDetail != null) {
+        if (isWicket && wicketDetail != null && !SuperOverHelper.state.isSuperOverActive) {
             wicketDetail.primaryFielderId?.let { fId ->
                 val f = getPlayerById(fId)
                 when (wicketDetail.dismissalType) {
@@ -1083,7 +1184,7 @@ class MainActivity : BaseActivity(), ScoringProvider {
                     f?.runOuts = (f?.runOuts ?: 0) + 1
                 }
             }
-        } else if (isWicket && fielder != null) {
+        } else if (isWicket && fielder != null && !SuperOverHelper.state.isSuperOverActive) {
             val fielders = fielder.split(" / ")
             fielders.forEach { fName ->
                 val f = getPlayerFromCache(fName.trim())
@@ -1100,6 +1201,10 @@ class MainActivity : BaseActivity(), ScoringProvider {
             }
         }
 
+        if (isWicket && SuperOverHelper.state.isSuperOverActive) {
+            SuperOverHelper.recordSuperOverDismissal(actualOut.name)
+        }
+
         // Bowling Stats Sync
         val isSixConceded = when (type) {
             BallType.NORMAL -> isBoundary && (manualBatRuns == 6 || runs == 6) && overthrowRuns == 0
@@ -1108,6 +1213,14 @@ class MainActivity : BaseActivity(), ScoringProvider {
         }
         if (isSixConceded) {
             bowler?.sixesConceded = (bowler?.sixesConceded ?: 0) + 1
+        }
+        val isFourConceded = when (type) {
+            BallType.NORMAL -> isBoundary && (manualBatRuns == 4 || runs == 4) && overthrowRuns == 0
+            BallType.NO_BALL -> isBoundary && manualBatRuns == 4 && overthrowRuns == 0
+            else -> false
+        }
+        if (isFourConceded) {
+            bowler?.foursConceded = (bowler?.foursConceded ?: 0) + 1
         }
 
         val event: String = when {
@@ -1267,7 +1380,12 @@ class MainActivity : BaseActivity(), ScoringProvider {
             else -> runs.toString()
         }
 
-        innings.addCommentary(innings.oversDisplay, comment, badgeText, "BALL")
+        val ballOverStr = if (SuperOverHelper.state.isSuperOverActive) {
+            "Ball ${innings.legalBalls}"
+        } else {
+            innings.oversDisplay
+        }
+        innings.addCommentary(ballOverStr, comment, badgeText, "BALL")
         innings.commentary.firstOrNull()?.let { commentary.add(0, it) }
         overBallsList.add(event)
         overRuns += runs
@@ -1290,10 +1408,12 @@ class MainActivity : BaseActivity(), ScoringProvider {
         
         // 60 Run Milestone (as requested)
         if (total >= 60 && prevTotal < 60) {
-            currentMatchId?.let { mId ->
-                val gId = GullySyncManager.getCurrentGullyId(applicationContext) ?: "local"
-                val teamName = innings.battingTeam ?: "Team"
-                GullySyncManager.sendMilestoneNotification(applicationContext, mId, gId, teamName, "reached 60 Runs")
+            if (!SuperOverHelper.state.isSuperOverActive) {
+                currentMatchId?.let { mId ->
+                    val gId = GullySyncManager.getCurrentGullyId(applicationContext) ?: "local"
+                    val teamName = innings.battingTeam ?: "Team"
+                    GullySyncManager.sendMilestoneNotification(applicationContext, mId, gId, teamName, "reached 60 Runs")
+                }
             }
             triggerConfetti(colorsMilestone)
         }
@@ -1358,7 +1478,7 @@ class MainActivity : BaseActivity(), ScoringProvider {
                     triggerConfetti(colorsMatchWin)
 
                     // League Notification for 2w and 4w (as requested)
-                    if (w == 2 || w == 4) {
+                    if ((w == 2 || w == 4) && !SuperOverHelper.state.isSuperOverActive) {
                         currentMatchId?.let { mId ->
                             val gId = GullySyncManager.getCurrentGullyId(applicationContext) ?: "local"
                             GullySyncManager.sendMilestoneNotification(applicationContext, mId, gId, bowlerObj.name ?: "Bowler", "took a $w Wicket Haul")
@@ -1423,7 +1543,7 @@ class MainActivity : BaseActivity(), ScoringProvider {
                 triggerConfetti(colorsMilestone)
 
                 // League Notification for 40 and 70 (as requested)
-                if (r >= 40 && prevR < 40 || r >= 70 && prevR < 70) {
+                if ((r >= 40 && prevR < 40 || r >= 70 && prevR < 70) && !SuperOverHelper.state.isSuperOverActive) {
                     val mValue = if (r >= 70) "70 Runs" else "40 Runs"
                     currentMatchId?.let { mId ->
                         val gId = GullySyncManager.getCurrentGullyId(applicationContext) ?: "local"
@@ -1437,18 +1557,21 @@ class MainActivity : BaseActivity(), ScoringProvider {
 
         val isOverComplete = innings.legalBalls % 6 == 0 && (type == BallType.NORMAL || type == BallType.BYE || type == BallType.LEG_BYE)
 
-        val isInningsComplete = checkInningsCompletion(innings)
-        val willShowBatsmanDialog = !isInningsComplete && isWicket && !isAbandoned
+        val inningsAlreadyComplete = innings.isComplete
+        val willShowBatsmanDialog = !inningsAlreadyComplete && isWicket && !isAbandoned
 
         if (isOverComplete) {
-            handleOverCompletion(innings, showDialog = !innings.isComplete && !willShowBatsmanDialog)
+            handleOverCompletion(innings, showDialog = !inningsAlreadyComplete && !willShowBatsmanDialog)
         }
+
+        checkInningsCompletion(innings)
 
         if (willShowBatsmanDialog) {
             val isStrikerOut = isStrikerReplacingOverride ?: ((outPlayer ?: facingBatsman ?: striker) == striker)
             showBatsmanSelectionDialog(isStrikerOut)
         }
 
+        SuperOverHelper.syncActivePlayersFromActivity(this)
         updateUI()
         saveMatchToDatabase(isFinished, isAbandoned, isLive = true)
     }
@@ -1458,9 +1581,15 @@ class MainActivity : BaseActivity(), ScoringProvider {
         val temp = striker
         striker = nonStriker
         nonStriker = temp
+        SuperOverHelper.syncActivePlayersFromActivity(this)
     }
 
-    private fun recalculateMatchState() {
+    internal fun recalculateMatchState() {
+        if (SuperOverHelper.state.isSuperOverActive) {
+            SuperOverHelper.state.currentOverEvents.clear()
+            SuperOverHelper.state.currentOverEvents.addAll(overBallsList.filterNotNull())
+            SuperOverHelper.syncActivePlayersFromActivity(this)
+        }
         syncToViewModel()
         viewModel?.let {
             it.updateScore(match?.currentInnings?.totalRuns ?: 0, match?.currentInnings?.totalWickets ?: 0)
@@ -1473,12 +1602,20 @@ class MainActivity : BaseActivity(), ScoringProvider {
         if (innings.isComplete) {
             isFreeHitActive = false // Reset status on completion
             updateNotOutMins(innings, keepActive = false)
+            if (SuperOverHelper.state.isSuperOverActive) {
+                SuperOverHelper.handleSuperOverInningsComplete(this, innings)
+                return true
+            }
             if (innings === match?.firstInnings) {
                 match?.firstInningsEndTime = System.currentTimeMillis()
                 showFirstInningsCompleteDialog(innings)
             } else {
-                isFinished = true
-                match?.secondInningsEndTime = System.currentTimeMillis()
+                val res = calculateMatchResult()?.uppercase()?.trim() ?: ""
+                val isPureTie = res == "MATCH TIED"
+                if (!isPureTie) {
+                    isFinished = true
+                    match?.secondInningsEndTime = System.currentTimeMillis()
+                }
                 showMatchFinishedDialog()
             }
             return true
@@ -1506,9 +1643,18 @@ class MainActivity : BaseActivity(), ScoringProvider {
         updatePlayerTime(nonStriker)
         
         // Force update any other player in these innings who might have an entryTime
-        val teamNames = if (innings.battingTeam == teamAName) teamANames else teamBNames
+        val isSuperOver = SuperOverHelper.state.isSuperOverActive
+        val teamNames = if (isSuperOver) {
+            if (innings.battingTeam.equals(teamAName, ignoreCase = true)) teamANames else teamBNames
+        } else {
+            if (innings.battingTeam == teamAName) teamANames else teamBNames
+        }
         teamNames?.forEach { name ->
-            val p = getPlayerFromCache(name)
+            val p = if (isSuperOver) {
+                name?.trim()?.lowercase()?.let { SuperOverHelper.state.superOverPlayerStats[it] }
+            } else {
+                getPlayerFromCache(name)
+            }
             if (p != null && p != striker && p != nonStriker) {
                 updatePlayerTime(p)
             }
@@ -1579,6 +1725,16 @@ class MainActivity : BaseActivity(), ScoringProvider {
                 innings.addCommentary("FACT", maidenMsg, null, "FACT")
                 innings.commentary.firstOrNull()?.let { commentary.add(0, it) }
             }
+        }
+
+        if (innings.isComplete) {
+            isOverCompleteDialogShowing = false
+            isOverTransitionPending = false
+            viewModel?.let {
+                it.isOverCompleteDialogShowing = false
+                it.isOverTransitionPending = false
+            }
+            return
         }
 
         isOverCompleteMaiden = isMaiden
@@ -1681,7 +1837,7 @@ class MainActivity : BaseActivity(), ScoringProvider {
         match?.isSharedOver = false
         swapBatsmen()
         if (!isFinished && !isAbandoned) {
-            val bowlingTeam = if (teamABatting) teamBNames else teamANames
+            val bowlingTeam = getActiveBowlingNames()
             if (bowlingTeam != null && bowlingTeam.filterNotNull().size > 1) {
                 showBowlerSelectionDialog(Runnable {
                     isOverTransitionPending = false
@@ -1699,7 +1855,8 @@ class MainActivity : BaseActivity(), ScoringProvider {
     }
 
     private fun resumePendingOverTransitionIfNeeded() {
-        if (match?.currentInnings?.isComplete == true || isFinished || isAbandoned) {
+        val currentInn = match?.currentInnings
+        if (currentInn == null || currentInn.isComplete || currentInn.balls.isEmpty() || isFinished || isAbandoned) {
             isOverTransitionPending = false
             isOverCompleteDialogShowing = false
             viewModel?.isOverTransitionPending = false
@@ -1713,7 +1870,7 @@ class MainActivity : BaseActivity(), ScoringProvider {
                     showOverCompleteSummaryDialog(inn, isOverCompleteMaiden)
                 }
             } else {
-                val bowlingTeam = if (teamABatting) teamBNames else teamANames
+                val bowlingTeam = getActiveBowlingNames()
                 if (bowlingTeam != null && bowlingTeam.filterNotNull().size > 1) {
                     showBowlerSelectionDialog(Runnable {
                         isOverTransitionPending = false
@@ -1729,6 +1886,15 @@ class MainActivity : BaseActivity(), ScoringProvider {
     }
 
     private fun showFirstInningsCompleteDialog(innings: Innings) {
+        activeOverSummaryDialog?.dismiss()
+        activeOverSummaryDialog = null
+        isOverCompleteDialogShowing = false
+        isOverTransitionPending = false
+        viewModel?.let {
+            it.isOverCompleteDialogShowing = false
+            it.isOverTransitionPending = false
+        }
+
         val score = "${innings.totalRuns}/${innings.totalWickets}"
         val oversStr = innings.oversDisplay
         val teamName = innings.battingTeam ?: "Batting Team"
@@ -1786,65 +1952,80 @@ class MainActivity : BaseActivity(), ScoringProvider {
         ThemeManager.colorizeDialog(dialog)
     }
 
-    private fun showMatchFinishedDialog() {
-        match?.secondInningsEndTime = System.currentTimeMillis()
+    internal fun showMatchFinishedDialog() {
         val result = calculateMatchResult()?.uppercase() ?: "MATCH FINISHED"
-        tvFinalResultBanner?.text = result
-        tvFinalResultBanner?.visibility = View.VISIBLE
-
-        val curInn = match?.currentInnings
-        curInn?.addCommentary(curInn.oversDisplay, "MATCH OVER", null, "FACT")
-        curInn?.addCommentary(curInn.oversDisplay, result, null, "FACT")
-
-        val now = System.currentTimeMillis()
-        val sdfTime = SimpleDateFormat("HH:mm", Locale.getDefault())
-        val sdfDate = SimpleDateFormat("dd MMM yyyy", Locale.getDefault())
-        val dateStr = sdfDate.format(Date(now)).uppercase()
-        val timeStr = sdfTime.format(Date(now))
-        val endMsg = "Match Ended at $timeStr on $dateStr"
-        curInn?.addCommentary(curInn.oversDisplay, endMsg, null, "FACT")
-        
-        syncUnifiedCommentary()
-
-        val view = layoutInflater.inflate(R.layout.dialog_match_finished, null)
-        val tvResult = view.findViewById<TextView>(R.id.tvMatchFinishedResult)
-        val btnToast = view.findViewById<MaterialButton>(R.id.btnToastWinner)
-        
-        tvResult.text = result
-
-        // Determine Toast button text
-        val btnText = when {
-            result.contains("WON BY") -> {
-                val winningTeam = result.substringBefore(" WON BY").trim()
-                "TOAST FOR $winningTeam"
+        MatchFinishHelper.showMatchFinishedDialog(
+            activity = this,
+            result = result,
+            teamAName = teamAName ?: "Team A",
+            teamBName = teamBName ?: "Team B",
+            teamANames = teamANames,
+            teamBNames = teamBNames,
+            secondInningsBattingTeam = match?.secondInnings?.battingTeam,
+            activeDialog = activeMatchFinishedDialog,
+            onDialogChanged = { activeMatchFinishedDialog = it },
+            onFinalizeMatch = {
+                isFinished = true
+                match?.secondInningsEndTime = System.currentTimeMillis()
+                tvFinalResultBanner?.text = result
+                tvFinalResultBanner?.visibility = View.VISIBLE
+                val hasSuperOver = SuperOverHelper.state.isSuperOverActive ||
+                    SuperOverHelper.state.superOverWinner != null ||
+                    SuperOverHelper.state.superOver1stInnings != null ||
+                    SuperOverHelper.state.superOver2ndInnings != null ||
+                    SuperOverHelper.state.allSuperOverInningsHistory.isNotEmpty()
+                if (!hasSuperOver) {
+                    val curInn = match?.currentInnings
+                    val hasMatchOver = curInn?.commentary?.any { it?.text == "MATCH OVER" } == true
+                    if (!hasMatchOver) {
+                        curInn?.addCommentary(curInn.oversDisplay, "MATCH OVER", null, "FACT")
+                        curInn?.addCommentary(curInn.oversDisplay, result, null, "FACT")
+                        val now = System.currentTimeMillis()
+                        val timeStr = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(now))
+                        val dateStr = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date(now)).uppercase()
+                        curInn?.addCommentary(curInn.oversDisplay, "Match Ended at $timeStr on $dateStr", null, "FACT")
+                    }
+                }
+                syncUnifiedCommentary()
+                updateUI()
+                saveMatchToDatabase(isFinished = true, isAbandoned = false, isLive = false)
+            },
+            onTriggerConfetti = { triggerConfetti(colorsMatchWin) },
+            onSuperOverPlayersSelected = { striker, nonStriker, bowler, battingTeam ->
+                SuperOverHelper.startSuperOver(
+                    activity = this,
+                    strikerName = striker,
+                    nonStrikerName = nonStriker,
+                    bowlerName = bowler,
+                    battingTeam = battingTeam,
+                    teamAName = teamAName ?: "Team A",
+                    teamBName = teamBName ?: "Team B"
+                )
             }
-            result.contains("MATCH TIED") -> "TOAST FOR BOTH TEAMS"
-            result.contains("ABANDONED") -> "DISMISS"
-            else -> "DISMISS"
-        }
-        btnToast.text = btnText
-
-        activeMatchFinishedDialog?.dismiss()
-        val dialog = ThemeManager.createDynamicBuilder(this)
-            .setView(view)
-            .setCancelable(false)
-            .create()
-        activeMatchFinishedDialog = dialog
-
-        btnToast.setOnClickListener {
-            if (btnText.startsWith("TOAST")) {
-                triggerConfetti(colorsMatchWin)
-            }
-            Toast.makeText(applicationContext, "Match Saved Successfully!", Toast.LENGTH_SHORT).show()
-            dialog.dismiss()
-            activeMatchFinishedDialog = null
-        }
-
-        dialog.show()
-        ThemeManager.colorizeDialog(dialog)
+        )
     }
 
     override fun calculateMatchResult(): String? {
+        if (SuperOverHelper.state.superOverWinner != null) {
+            val winner = SuperOverHelper.state.superOverWinner!!.uppercase()
+            return "MATCH TIED[$winner WON THE SUPER OVER]"
+        }
+
+        if (SuperOverHelper.state.isSuperOverActive) {
+            val soInnings = SuperOverHelper.state.superOverInnings ?: return "LIVE"
+            if (!soInnings.isComplete) return "LIVE"
+            return if (SuperOverHelper.state.superOverInningsNumber == 1) {
+                "FIRST INNINGS OVER"
+            } else {
+                val target = soInnings.target ?: (SuperOverHelper.state.superOver1stInningsRuns + 1)
+                when {
+                    soInnings.totalRuns >= target -> "MATCH TIED[${soInnings.battingTeam?.uppercase()} WON THE SUPER OVER]"
+                    soInnings.totalRuns == (target - 1) -> "MATCH TIED"
+                    else -> "MATCH TIED[${soInnings.bowlingTeam?.uppercase()} WON THE SUPER OVER]"
+                }
+            }
+        }
+
         if (isAbandoned) return "MATCH ABANDONED"
         val m = match ?: return null
         val i1 = m.firstInnings ?: return null
@@ -1910,7 +2091,7 @@ class MainActivity : BaseActivity(), ScoringProvider {
     }
 
     override fun showBowlerSelectionDialog(onDone: Runnable?, cancelable: Boolean) {
-        val bowlingTeam = if (teamABatting) teamBNames else teamANames
+        val bowlingTeam = getActiveBowlingNames()
         if (bowlingTeam == null) return
 
         val allNames = bowlingTeam.mapNotNull { it?.trim() }
@@ -1948,8 +2129,15 @@ class MainActivity : BaseActivity(), ScoringProvider {
             setItems(namesArray) { d, w ->
                 val selectedName = namesArray[w]
                 val previousBowler = bowler
-                val newBowler = getPlayerFromCache(selectedName)
+                val newBowler = if (SuperOverHelper.state.isSuperOverActive) {
+                    SuperOverHelper.getOrCreateSuperOverPlayer(this@MainActivity, selectedName).also {
+                        SuperOverHelper.state.lastBowlerByTeam[SuperOverHelper.state.bowlingTeam.trim().uppercase()] = selectedName.trim()
+                    }
+                } else {
+                    getPlayerFromCache(selectedName)
+                }
                 bowler = newBowler
+                SuperOverHelper.syncActivePlayersFromActivity(this@MainActivity)
 
                 val innings = match?.currentInnings
                 val isMidOver = innings != null && isInMiddleOfOver(innings)
@@ -2128,7 +2316,7 @@ class MainActivity : BaseActivity(), ScoringProvider {
         val runsRan = wideRuns - widePenalty
         
         val optionsList = mutableListOf("None", "Run Out")
-        val bowlingTeam = if (teamABatting) teamBNames else teamANames
+        val bowlingTeam = getActiveBowlingNames()
         val bowlerName = bowler?.name ?: ""
         val hasEligibleKeepers = bowlingTeam?.filterNotNull()?.any { it != bowlerName } == true
         if (runsRan == 0 && !isFreeHitActive && hasEligibleKeepers) {
@@ -2161,7 +2349,7 @@ class MainActivity : BaseActivity(), ScoringProvider {
     }
 
     private fun showStumpedFlowOnWide(wideRuns: Int, facingBatsman: Player?) {
-        val bowlingTeam = if (teamABatting) teamBNames else teamANames
+        val bowlingTeam = getActiveBowlingNames()
         val bowlerName = bowler?.name ?: ""
         val options = bowlingTeam?.filterNotNull()?.filter { it != bowlerName } ?: emptyList()
         if (options.isEmpty()) {
@@ -2844,7 +3032,7 @@ class MainActivity : BaseActivity(), ScoringProvider {
     override fun handleWicketFlow() {
         if (isOverCompleteDialogShowing || isOverTransitionPending) return
         if (pendingBatsmanReplacementEnd != null || striker?.isOut == true || (nonStriker != null && nonStriker!!.isOut)) return
-        val bowlingTeam = if (teamABatting) teamBNames else teamANames
+        val bowlingTeam = getActiveBowlingNames()
         val bowlerName = bowler?.name ?: ""
         val hasEligibleKeepers = bowlingTeam?.filterNotNull()?.any { it != bowlerName } == true
 
@@ -3166,7 +3354,7 @@ class MainActivity : BaseActivity(), ScoringProvider {
         val currentBowler = bowler
         if (currentBowler == null) {
             Toast.makeText(this, "Please select a bowler first", Toast.LENGTH_SHORT).show()
-            val bowlingTeam = if (teamABatting) teamBNames else teamANames
+            val bowlingTeam = getActiveBowlingNames()
             if (bowlingTeam != null && bowlingTeam.filterNotNull().size > 1) {
                 showBowlerSelectionDialog(null, false)
             }
@@ -3457,7 +3645,7 @@ class MainActivity : BaseActivity(), ScoringProvider {
     }
 
     private fun showFielderSelection(title: String, allowNone: Boolean, exclude: List<String> = emptyList(), callback: (String) -> Unit) {
-        val bowlingTeam = if (teamABatting) teamBNames else teamANames
+        val bowlingTeam = getActiveBowlingNames()
         val names = ArrayList<String>()
         if (allowNone) {
             names.add("None")
@@ -3485,40 +3673,49 @@ class MainActivity : BaseActivity(), ScoringProvider {
         pendingBatsmanReplacementEnd = isStrikerReplacing
         viewModel?.pendingBatsmanReplacementEnd = isStrikerReplacing
 
-        val battingTeam = if (teamABatting) teamANames else teamBNames
+        val battingTeam = getActiveBattingNames()
         val otherPartnerName = if (isStrikerReplacing) nonStriker?.name else striker?.name
-        
+        val isSuperOver = SuperOverHelper.state.isSuperOverActive
+
         val available = battingTeam?.mapNotNull { it?.trim() }?.filter { name ->
             val p = getPlayerFromCache(name)
-            p != null && !p.isOut && name != otherPartnerName
+            val soPlayer = if (isSuperOver) SuperOverHelper.state.superOverPlayerStats[name.lowercase()] else null
+            val isOutInSuperOver = isSuperOver && (SuperOverHelper.isBatterDismissedInSuperOver(name) || soPlayer?.isOut == true)
+            val isOutInMatch = !isSuperOver && (p?.isOut == true)
+            (p != null || soPlayer != null) && !isOutInSuperOver && !isOutInMatch && name != otherPartnerName
         } ?: emptyList()
 
         if (available.isEmpty()) {
-            // Handle "Last Man Stand" transition
-            val lastBatter = if (isStrikerReplacing && nonStriker != null && !nonStriker!!.isOut) {
-                striker = nonStriker
-                nonStriker = null
-                striker
-            } else if (!isStrikerReplacing && striker != null && !striker!!.isOut) {
-                nonStriker = null
-                striker
-            } else null
+            val allowLastManStand = !isSuperOver || ruleEveryPlayerBats
+            if (allowLastManStand) {
+                // Handle "Last Man Stand" transition
+                val lastBatter = if (isStrikerReplacing && nonStriker != null && !nonStriker!!.isOut) {
+                    striker = nonStriker
+                    nonStriker = null
+                    striker
+                } else if (!isStrikerReplacing && striker != null && !striker!!.isOut) {
+                    nonStriker = null
+                    striker
+                } else null
 
-            if (lastBatter != null) {
-                pendingBatsmanReplacementEnd = null
-                viewModel?.pendingBatsmanReplacementEnd = null
-                activeBatsmanSelectionDialog = null
+                if (lastBatter != null) {
+                    pendingBatsmanReplacementEnd = null
+                    viewModel?.pendingBatsmanReplacementEnd = null
+                    activeBatsmanSelectionDialog = null
+                    SuperOverHelper.syncActivePlayersFromActivity(this)
 
-                val innings = match?.currentInnings
-                if (innings != null) {
-                    val lastMsg = "${lastBatter.name} is the last Batter Standing"
-                    innings.addCommentary(innings.oversDisplay, lastMsg, null, "FACT")
-                    innings.commentary.firstOrNull()?.let { commentary.add(0, it) }
+                    val innings = match?.currentInnings
+                    if (innings != null) {
+                        val lastMsg = "${lastBatter.name} is the last Batter Standing"
+                        val ballLabel = if (isSuperOver) "Ball ${innings.legalBalls.coerceAtLeast(1)}" else innings.oversDisplay
+                        innings.addCommentary(ballLabel, lastMsg, null, "FACT")
+                        innings.commentary.firstOrNull()?.let { commentary.add(0, it) }
+                    }
+                    updateUI()
+                    saveMatchToDatabase(isFinished, isAbandoned, isLive = true)
+                    resumePendingOverTransitionIfNeeded()
+                    return
                 }
-                updateUI()
-                saveMatchToDatabase(isFinished, isAbandoned, isLive = true)
-                resumePendingOverTransitionIfNeeded()
-                return
             }
 
             pendingBatsmanReplacementEnd = null
@@ -3533,7 +3730,7 @@ class MainActivity : BaseActivity(), ScoringProvider {
         val options = ArrayList(available)
         // Add "None" if we have a partner at the crease OR if we are picking a non-striker
         val hasPartnerAtCrease = if (isStrikerReplacing) (nonStriker != null && !nonStriker!!.isOut) else (striker != null && !striker!!.isOut)
-        val canPlayAlone = !isStrikerReplacing || hasPartnerAtCrease
+        val canPlayAlone = (!isStrikerReplacing || hasPartnerAtCrease) && (!isSuperOver || ruleEveryPlayerBats)
         
         if (canPlayAlone) {
             options.add(0, "None (Play Alone)")
@@ -3568,16 +3765,22 @@ class MainActivity : BaseActivity(), ScoringProvider {
                         nonStriker = null
                         striker
                     }
+                    SuperOverHelper.syncActivePlayersFromActivity(this@MainActivity)
                     if (lastBatter != null) {
                         val innings = match?.currentInnings
                         if (innings != null) {
                             val lastMsg = "${lastBatter.name} is the last Batter Standing"
-                            innings.addCommentary(innings.oversDisplay, lastMsg, null, "FACT")
+                            val ballLabel = if (isSuperOver) "Ball ${innings.legalBalls.coerceAtLeast(1)}" else innings.oversDisplay
+                            innings.addCommentary(ballLabel, lastMsg, null, "FACT")
                             innings.commentary.firstOrNull()?.let { commentary.add(0, it) }
                         }
                     }
                 } else {
-                    val p = getPlayerFromCache(selection)
+                    val p = if (SuperOverHelper.state.isSuperOverActive) {
+                        SuperOverHelper.getOrCreateSuperOverPlayer(this@MainActivity, selection)
+                    } else {
+                        getPlayerFromCache(selection)
+                    }
                     if (p != null) {
                         val oldBatter = if (isStrikerReplacing) striker else nonStriker
                         if (oldBatter != null && (oldBatter == p || oldBatter.name.equals(p.name, ignoreCase = true))) {
@@ -3609,6 +3812,7 @@ class MainActivity : BaseActivity(), ScoringProvider {
                         } else {
                             nonStriker = p
                         }
+                        SuperOverHelper.syncActivePlayersFromActivity(this@MainActivity)
 
                         // Add commentary for batsman entry or replacement
                         val innings = match?.currentInnings
@@ -3644,11 +3848,17 @@ class MainActivity : BaseActivity(), ScoringProvider {
                                 }
                             }
 
-                            innings.addCommentary(innings.oversDisplay, entryMsg, null, "FACT")
+                            val entryOverStr = if (SuperOverHelper.state.isSuperOverActive) {
+                                "Ball ${innings.legalBalls}"
+                            } else {
+                                innings.oversDisplay
+                            }
+                            innings.addCommentary(entryOverStr, entryMsg, null, "FACT")
                             innings.commentary.firstOrNull()?.let { commentary.add(0, it) }
                         }
                     }
                 }
+                SuperOverHelper.syncActivePlayersFromActivity(this@MainActivity)
                 updateUI()
                 saveMatchToDatabase(isFinished, isAbandoned, isLive = true)
                 resumePendingOverTransitionIfNeeded()
@@ -3681,6 +3891,9 @@ class MainActivity : BaseActivity(), ScoringProvider {
         // Record the event in the Innings (adds dummy ball for Undo)
         // Pass the current bowler's name to avoid the "FIELD" bowler bug
         currentInn?.recordRetired(p, !isHurt, info, striker?.name, nonStriker?.name, bowler?.name)
+        if (!isHurt && SuperOverHelper.state.isSuperOverActive) {
+            SuperOverHelper.recordSuperOverDismissal(p.name)
+        }
         
         // Add commentary
         currentInn?.addCommentary("FACT", msg, null, "FACT")
@@ -3688,16 +3901,29 @@ class MainActivity : BaseActivity(), ScoringProvider {
 
         // Clear the slot
         if (wasStriker) striker = null else nonStriker = null
+        SuperOverHelper.syncActivePlayersFromActivity(this)
         
         reconstructCurrentOverState(showLastCompletedIfBoundary = false)
         updateUI()
 
         val isInningsComplete = currentInn?.let { checkInningsCompletion(it) } ?: false
         if (!isInningsComplete) {
-            val battingTeam = if (teamABatting) teamANames else teamBNames
-            val available = battingTeam?.filterNotNull()?.filter { name ->
-                val player = getPlayerFromCache(name)
-                player != null && !player.isOut && name != striker?.name && name != nonStriker?.name
+            val isSO = SuperOverHelper.state.isSuperOverActive
+            val battingTeam = if (isSO) {
+                val isTeamABat = SuperOverHelper.state.battingTeam.equals(match?.teamA, ignoreCase = true)
+                if (isTeamABat) teamANames else teamBNames
+            } else if (teamABatting) teamANames else teamBNames
+            val available = battingTeam?.mapNotNull { it?.trim() }?.filter { name ->
+                if (isSO) {
+                    val soPlayer = SuperOverHelper.state.superOverPlayerStats[name.lowercase()]
+                    !SuperOverHelper.isBatterDismissedInSuperOver(name) &&
+                        (soPlayer?.isOut != true) &&
+                        name != striker?.name &&
+                        name != nonStriker?.name
+                } else {
+                    val player = getPlayerFromCache(name)
+                    player != null && !player.isOut && name != striker?.name && name != nonStriker?.name
+                }
             } ?: emptyList()
 
             if (available.isEmpty() && striker == null && nonStriker == null) {
@@ -3794,16 +4020,47 @@ class MainActivity : BaseActivity(), ScoringProvider {
     private fun applyPenalty(runs: Int, isFieldingOffence: Boolean) {
         val m = match ?: return
         val currentInn = m.currentInnings ?: return
-        val isFirstInnings = (m.secondInnings == null)
+        val isSuperOver = SuperOverHelper.state.isSuperOverActive
+        val isFirstInnings = if (isSuperOver) {
+            SuperOverHelper.state.superOverInningsNumber == 1
+        } else {
+            m.secondInnings == null
+        }
+
+        val overDisplay = if (isSuperOver) "Ball ${currentInn.legalBalls}" else currentInn.oversDisplay
 
         if (isFieldingOffence) {
             // Award to current batting team
             currentInn.addPenalty(runs, bowler?.name)
             val msg = "Penalty of $runs runs awarded to ${currentInn.battingTeam}."
-            currentInn.addCommentary(currentInn.oversDisplay, msg, "P$runs", "FACT")
+            currentInn.addCommentary(overDisplay, msg, "P$runs", "FACT")
             commentary.add(0, currentInn.commentary[0]!!)
+        } else if (isSuperOver) {
+            // Super Over batting team offense -> Award to Super Over fielding team
+            if (isFirstInnings) {
+                SuperOverHelper.state.pendingPenaltyForSecondInnings += runs
+                currentInn.balls.add(Ball(0, BallType.PENALTY, false, "PENALTY", bowler?.name ?: "FIELD", 0).apply {
+                    dismissalInfo = "pending_penalty:$runs"
+                })
+                val msg = "Penalty of $runs runs awarded to ${currentInn.bowlingTeam}. These runs will be added at the start of the 2nd Super Over innings."
+                currentInn.addCommentary(overDisplay, msg, "P$runs", "FACT")
+                commentary.add(0, currentInn.commentary[0]!!)
+            } else {
+                val so1 = SuperOverHelper.state.superOver1stInnings ?: return
+                so1.addPenalty(runs, bowler?.name)
+                SuperOverHelper.state.superOver1stInningsRuns = so1.totalRuns
+                currentInn.balls.add(Ball(0, BallType.PENALTY, false, "PENALTY", bowler?.name ?: "FIELD", 0).apply {
+                    dismissalInfo = "target_penalty:$runs"
+                })
+                val newTarget = (currentInn.target ?: (so1.totalRuns + 1)) + runs
+                currentInn.target = newTarget
+                SuperOverHelper.state.superOverTarget = newTarget
+                val msg = "Penalty of $runs runs awarded to ${so1.battingTeam}. The Super Over target for ${currentInn.battingTeam} has increased to $newTarget."
+                currentInn.addCommentary(overDisplay, msg, "P$runs", "FACT")
+                commentary.add(0, currentInn.commentary[0]!!)
+            }
         } else {
-            // Batting team offense -> Award to fielding team
+            // Main match batting team offense -> Award to fielding team
             if (isFirstInnings) {
                 // Awarded at start of next innings
                 m.pendingPenaltyForSecondInnings += runs
@@ -3811,7 +4068,7 @@ class MainActivity : BaseActivity(), ScoringProvider {
                     dismissalInfo = "pending_penalty:$runs"
                 })
                 val msg = "Penalty of $runs runs awarded to ${currentInn.bowlingTeam}. These runs will be added at the start of the next innings."
-                currentInn.addCommentary(currentInn.oversDisplay, msg, "P$runs", "FACT")
+                currentInn.addCommentary(overDisplay, msg, "P$runs", "FACT")
                 commentary.add(0, currentInn.commentary[0]!!)
             } else {
                 // Second innings -> Award to first innings team
@@ -3825,7 +4082,7 @@ class MainActivity : BaseActivity(), ScoringProvider {
                 currentInn.target = (currentInn.target ?: 0) + runs
                 
                 val msg = "Penalty of $runs runs awarded to ${i1.battingTeam}. The target for ${currentInn.battingTeam} has increased to ${currentInn.target}."
-                currentInn.addCommentary(currentInn.oversDisplay, msg, "P$runs", "FACT")
+                currentInn.addCommentary(overDisplay, msg, "P$runs", "FACT")
                 commentary.add(0, currentInn.commentary[0]!!)
             }
         }
@@ -3836,6 +4093,10 @@ class MainActivity : BaseActivity(), ScoringProvider {
     }
 
     override fun handleApplyDLS() {
+        if (SuperOverHelper.state.isSuperOverActive) {
+            Toast.makeText(this, "DLS is not applicable during a Super Over", Toast.LENGTH_SHORT).show()
+            return
+        }
         val m = match ?: return
         val minOvers = DLSUtility.getMinimumOvers(m.totalOvers)
 
@@ -4241,6 +4502,11 @@ class MainActivity : BaseActivity(), ScoringProvider {
         activeMatchFinishedDialog?.dismiss()
         activeMatchFinishedDialog = null
 
+        if (SuperOverHelper.state.isSuperOverActive || SuperOverHelper.canUndoCompletedSuperOver()) {
+            SuperOverHelper.handleUndo(this)
+            return
+        }
+
         // If 2nd innings has started but no balls recorded yet, allow rolling back to 1st innings
         if (currentInn === match?.secondInnings && currentInn.balls.isEmpty()) {
             val i1 = match?.firstInnings
@@ -4338,7 +4604,7 @@ class MainActivity : BaseActivity(), ScoringProvider {
             // Determine bowler for remaining state based on over boundary and team size
             val remainingBalls = innings.balls
             val previousOverBowler = remainingBalls.lastOrNull { it.type != BallType.PENALTY }?.bowlerName
-            val bowlingTeam = if (teamABatting) teamBNames else teamANames
+            val bowlingTeam = getActiveBowlingNames()
             val hasMultipleBowlers = (bowlingTeam?.filterNotNull()?.size ?: 0) > 1
 
             val isOverBoundary = newState.innings.legalBalls > 0 && newState.innings.legalBalls % 6 == 0
@@ -4503,7 +4769,22 @@ class MainActivity : BaseActivity(), ScoringProvider {
         val finalStatsList = mutableListOf<Player>()
         
         // 1. Prepare final stats list for DB save
-        playerStatCache.values.forEach { p ->
+        // If Super Over was played, use the frozen main match stats snapshot so scorecard stops after main match ends
+        val hasSuperOver = SuperOverHelper.hasSuperOverData()
+        if (hasSuperOver) {
+            entity.superOverSnapshot = SuperOverHelper.toSnapshot(
+                strikerEntryTime = striker?.entryTime ?: 0L,
+                nonStrikerEntryTime = nonStriker?.entryTime ?: 0L
+            )
+        }
+
+        val statsSource = if (hasSuperOver && SuperOverHelper.state.mainMatchPlayerStats != null) {
+            SuperOverHelper.state.mainMatchPlayerStats!!.values
+        } else {
+            playerStatCache.values
+        }
+
+        statsSource.forEach { p ->
             finalStatsList.add(p.copy())
         }
 
@@ -4513,8 +4794,9 @@ class MainActivity : BaseActivity(), ScoringProvider {
         teamBNames?.filterNotNull()?.forEach { allSquadNames.add(it.trim()) }
 
         allSquadNames.forEach { name ->
-            if (finalStatsList.none { it.name == name }) {
-                val p = getPlayerFromCache(name) ?: Player(name).apply { this.id = nameToIdMap[name] }
+            if (finalStatsList.none { it.name?.trim().equals(name, ignoreCase = true) }) {
+                val p = getMainMatchPlayerFromCache(name)?.copy()
+                    ?: Player(name).apply { this.id = nameToIdMap[name] }
                 finalStatsList.add(p)
             }
         }
@@ -4535,20 +4817,41 @@ class MainActivity : BaseActivity(), ScoringProvider {
 
         AppDatabase.ioExecutor.execute {
             try {
+                val statEntities = ArrayList<PlayerMatchStatEntity>(finalStatsList.size)
+                for (p in finalStatsList) {
+                    val teamName = if (teamANames?.contains(p.name) == true) teamAName else teamBName
+                    if (p.id.isNullOrBlank() || p.id?.startsWith("local_") == true) {
+                        val trimmedPName = p.name?.trim()
+                        p.id = nameToIdMap[trimmedPName] ?: nameToIdMap[p.name] ?: db?.playerDao()?.getPlayerByName(trimmedPName)?.id ?: p.id
+                    }
+                    val s = PlayerMatchStatEntity.fromPlayer(p, matchId, teamName)
+                    s.gullyId = entity.gullyId
+                    statEntities.add(s)
+                }
+
+                // Store full MatchPayload (including Super Over snapshot) inside compressedPayload locally & for cloud sync
+                val localPayload = MatchPayload().apply {
+                    b1 = entity.ballsJson1
+                    b2 = entity.ballsJson2
+                    c1 = entity.commentaryJson1
+                    c2 = entity.commentaryJson2
+                    cj = entity.commentaryJson
+                    p1 = entity.pshipJson1
+                    p2 = entity.pshipJson2
+                    f1 = entity.fowJson1
+                    f2 = entity.fowJson2
+                    stats = statEntities
+                    superOver = entity.superOverSnapshot
+                }
+                entity.compressedPayload = MatchCompressor.compressMatchData(localPayload)
+
                 db?.runInTransaction {
                     db?.matchDao()?.insertMatch(entity)
                     db?.draftDao()?.getDraftById(matchId)?.let { d ->
                         db?.draftDao()?.deleteDraft(d)
                     }
                     db?.statsDao()?.deleteStatsByMatch(matchId)
-                    for (p in finalStatsList) {
-                        val teamName = if (teamANames?.contains(p.name) == true) teamAName else teamBName
-                        if (p.id.isNullOrBlank() || p.id?.startsWith("local_") == true) {
-                            val trimmedPName = p.name?.trim()
-                            p.id = nameToIdMap[trimmedPName] ?: nameToIdMap[p.name] ?: db?.playerDao()?.getPlayerByName(trimmedPName)?.id ?: p.id
-                        }
-                        val s = PlayerMatchStatEntity.fromPlayer(p, matchId, teamName)
-                        s.gullyId = entity.gullyId
+                    for (s in statEntities) {
                         db?.statsDao()?.insertStat(s)
                     }
                 }
@@ -4567,33 +4870,14 @@ class MainActivity : BaseActivity(), ScoringProvider {
                             // First time starting: Send "Match Started" alert
                             GullySyncManager.sendMatchStartNotification(applicationContext, entity)
                             m.isStartNotificationSent = true
-
-                            // Re-save with the flag set
-                            val updatedEntity = MatchEntity.fromMatch(m).apply {
-                                this.id = matchId
-                                this.gullyId = gId
-                                this.startNotificationSent = true
+                            entity.startNotificationSent = true
+                            db?.matchDao()?.insertMatch(entity)
+                            runOnUiThread {
+                                Toast.makeText(applicationContext, "League alerted about live match!", Toast.LENGTH_SHORT).show()
                             }
-                            db?.matchDao()?.insertMatch(updatedEntity)
                         } else {
                             // Ongoing match: Send score update on every ball
                             GullySyncManager.sendLiveScoreUpdate(applicationContext, entity)
-                        }
-                    }
-
-                    // CLOUD SYNC: Update all participating players' global stats & increment career totals
-                    if (isLive && !m.isStartNotificationSent && gId != "local") {
-                        GullySyncManager.sendMatchStartNotification(applicationContext, entity)
-                        m.isStartNotificationSent = true
-                        // Minimal update to save the 'sent' flag
-                        db?.matchDao()?.insertMatch(MatchEntity.fromMatch(m).apply {
-                            this.id = matchId
-                            this.gullyId = gId
-                            this.startNotificationSent = true
-                        })
-                        
-                        runOnUiThread {
-                            Toast.makeText(applicationContext, "League alerted about live match!", Toast.LENGTH_SHORT).show()
                         }
                     }
 
@@ -4633,6 +4917,17 @@ class MainActivity : BaseActivity(), ScoringProvider {
         match?.firstInningsEndTime = now
         match?.secondInningsStartTime = now
         
+        activeOverSummaryDialog?.dismiss()
+        activeOverSummaryDialog = null
+        isOverCompleteDialogShowing = false
+        isOverTransitionPending = false
+        pendingBatsmanReplacementEnd = null
+        viewModel?.let {
+            it.isOverCompleteDialogShowing = false
+            it.isOverTransitionPending = false
+            it.pendingBatsmanReplacementEnd = null
+        }
+
         // --- HARD RESET ACTIVE PLAYERS ---
         striker = null
         nonStriker = null
@@ -4732,6 +5027,17 @@ class MainActivity : BaseActivity(), ScoringProvider {
     }
 
     private fun finalizeInningsStart() {
+        activeOverSummaryDialog?.dismiss()
+        activeOverSummaryDialog = null
+        isOverCompleteDialogShowing = false
+        isOverTransitionPending = false
+        pendingBatsmanReplacementEnd = null
+        viewModel?.let {
+            it.isOverCompleteDialogShowing = false
+            it.isOverTransitionPending = false
+            it.pendingBatsmanReplacementEnd = null
+        }
+
         overRuns = 0
         overBowlerRuns = 0
         overWickets = 0
@@ -4770,13 +5076,20 @@ class MainActivity : BaseActivity(), ScoringProvider {
         val innings = match?.currentInnings ?: return
         val battingTeam = innings.battingTeam
 
-        tvCurrentTeamName?.text = battingTeam?.uppercase()
-        scoreText?.text = "${innings.totalRuns}/${innings.totalWickets}"
-
         val oversLimit = innings.revisedMaxOvers ?: innings.maxOvers
-        val isOversReduced = innings.revisedMaxOvers != null && innings.revisedMaxOvers != match?.totalOvers
-        val dlsSuffix = if (isOversReduced) " [DLS]" else ""
-        oversText?.text = "Overs: ${innings.oversDisplay} / $oversLimit$dlsSuffix"
+        if (SuperOverHelper.state.isSuperOverActive) {
+            tvCurrentTeamName?.text = SuperOverHelper.formatTeamNameWithSuperOver(
+                battingTeam ?: "",
+                SuperOverHelper.state.superOverNumber
+            )
+            oversText?.text = SuperOverHelper.formatSuperOverBallDisplay(innings.legalBalls)
+        } else {
+            tvCurrentTeamName?.text = battingTeam?.uppercase()
+            val isOversReduced = innings.revisedMaxOvers != null && innings.revisedMaxOvers != match?.totalOvers
+            val dlsSuffix = if (isOversReduced) " [DLS]" else ""
+            oversText?.text = "Overs: ${innings.oversDisplay} / $oversLimit$dlsSuffix"
+        }
+        scoreText?.text = "${innings.totalRuns}/${innings.totalWickets}"
 
         val crr = innings.currentRunRate
         tvRateValue?.text = String.format(Locale.US, "%.2f", crr)
@@ -4795,7 +5108,23 @@ class MainActivity : BaseActivity(), ScoringProvider {
             viewerPresenceHandler.removeCallbacks(viewerPresenceRunnable)
             viewerPresenceHandler.post(viewerPresenceRunnable)
 
-            if (innings === match?.secondInnings) {
+            if (SuperOverHelper.state.isSuperOverActive && SuperOverHelper.state.superOverInningsNumber == 2) {
+                tvRateLabel?.text = "RRR"
+                val target = innings.target ?: (SuperOverHelper.state.superOver1stInningsRuns + 1)
+                val needed = target - innings.totalRuns
+                val ballsLeft = 6 - innings.legalBalls
+
+                if (ballsLeft >= 0 && needed > 0) {
+                    val rrr = if (ballsLeft > 0) (needed.toDouble() / ballsLeft) * 6 else 0.0
+                    tvRateValue?.text = String.format(Locale.US, "%.2f", rrr)
+                    tvAnalysisLabel?.text = "$needed RUNS NEEDED IN $ballsLeft BALLS"
+                } else if (needed <= 0) {
+                    tvRateValue?.text = "0.00"
+                    tvAnalysisLabel?.text = "TARGET ACHIEVED"
+                } else {
+                    tvAnalysisLabel?.text = "INNINGS OVER"
+                }
+            } else if (innings === match?.secondInnings) {
                 tvRateLabel?.text = "RRR"
                 val target = match?.target ?: 0
                 val needed = target - innings.totalRuns
@@ -4812,6 +5141,11 @@ class MainActivity : BaseActivity(), ScoringProvider {
                 } else {
                     tvAnalysisLabel?.text = "INNINGS OVER"
                 }
+            } else if (SuperOverHelper.state.isSuperOverActive && SuperOverHelper.state.superOverInningsNumber == 1) {
+                tvRateLabel?.text = "CRR"
+                val ballsLeft = (6 - innings.legalBalls).coerceAtLeast(0)
+                val maxW = if (ruleEveryPlayerBats) "LAST BATTER" else "MAX 2 WICKETS"
+                tvAnalysisLabel?.text = "$ballsLeft BALLS LEFT • $maxW"
             } else {
                 tvRateLabel?.text = "CRR"
                 val projected = (crr * oversLimit).toInt()
@@ -4885,7 +5219,14 @@ class MainActivity : BaseActivity(), ScoringProvider {
 
         match?.currentInnings?.let { currInnings ->
             if (currInnings.battingTeam?.trim().equals(teamName.trim(), ignoreCase = true)) {
-                val newMaxWickets = if (ruleEveryPlayerBats) activeCnt else maxOf(1, activeCnt - 1)
+                val newMaxWickets = if (SuperOverHelper.state.isSuperOverActive) {
+                    SuperOverHelper.computeSuperOverMaxWickets(
+                        SuperOverHelper.getEligibleBatterCount(targetNames),
+                        ruleEveryPlayerBats
+                    )
+                } else {
+                    if (ruleEveryPlayerBats) activeCnt else maxOf(1, activeCnt - 1)
+                }
                 currInnings.maxWickets = maxOf(currInnings.maxWickets, newMaxWickets)
             }
         }
@@ -4938,17 +5279,112 @@ class MainActivity : BaseActivity(), ScoringProvider {
         updateUI()
     }
 
+    override fun hasPlayerBattedOrBowled(playerName: String?): Boolean {
+        val trimmed = playerName?.trim()
+        if (trimmed.isNullOrEmpty()) return false
+
+        val playerId = nameToIdMap.entries
+            .firstOrNull { it.key?.trim().equals(trimmed, ignoreCase = true) }
+            ?.value
+
+        fun Player.hasBatOrBowlActivity(): Boolean {
+            return ballsFaced > 0 ||
+                runsScored > 0 ||
+                isOut ||
+                ballsBowled > 0 ||
+                runsConceded > 0 ||
+                wicketsTaken > 0
+        }
+
+        val cached = playerStatCache.entries
+            .firstOrNull { it.key?.trim().equals(trimmed, ignoreCase = true) }
+            ?.value ?: playerId?.let { id -> playerStatCache.values.firstOrNull { it.id == id } }
+        if (cached?.hasBatOrBowlActivity() == true) return true
+
+        val mainMatchCached = SuperOverHelper.state.mainMatchPlayerStats?.entries
+            ?.firstOrNull { it.key.trim().equals(trimmed, ignoreCase = true) }
+            ?.value ?: playerId?.let { id ->
+            SuperOverHelper.state.mainMatchPlayerStats?.values?.firstOrNull { it.id == id }
+        }
+        if (mainMatchCached?.hasBatOrBowlActivity() == true) return true
+
+        if (SuperOverHelper.isBatterDismissedInSuperOver(trimmed)) return true
+
+        val allInnings = buildList {
+            match?.firstInnings?.let { add(it) }
+            match?.secondInnings?.let { add(it) }
+            SuperOverHelper.state.superOver1stInnings?.let { add(it) }
+            SuperOverHelper.state.superOver2ndInnings?.let { add(it) }
+            SuperOverHelper.state.superOverInnings?.let { add(it) }
+            addAll(SuperOverHelper.state.allSuperOverInningsHistory)
+        }.distinct()
+
+        for (inn in allInnings) {
+            for (b in inn.balls) {
+                val wicket = b.wicketDetail
+                val isRetirement = wicket?.dismissalType == DismissalType.RETIRED_HURT ||
+                    wicket?.dismissalType == DismissalType.RETIRED_OUT ||
+                    (wicket == null && b.dismissalInfo?.contains("retired", ignoreCase = true) == true)
+                if (b.type == BallType.PENALTY && !isRetirement) continue
+
+                val matchesByName = b.batsmanName?.trim().equals(trimmed, ignoreCase = true) ||
+                    b.nonStrikerName?.trim().equals(trimmed, ignoreCase = true) ||
+                    b.bowlerName?.trim().equals(trimmed, ignoreCase = true) ||
+                    b.outPlayerName?.trim().equals(trimmed, ignoreCase = true)
+
+                val matchesById = playerId != null && (
+                    b.batsmanId == playerId ||
+                    b.nonStrikerId == playerId ||
+                    b.bowlerId == playerId ||
+                    wicket?.bowlerId == playerId ||
+                    wicket?.dismissedPlayerId == playerId
+                )
+
+                if (matchesByName || matchesById) return true
+            }
+        }
+
+        return false
+    }
+
     override fun removePlayerFromTeam(teamName: String?, playerName: String?) {
         if (teamName == null || playerName == null) return
-        val isTeamA = (teamName == match?.teamA)
-        val targetNames = if (isTeamA) teamANames else teamBNames
+        val trimmedPlayerName = playerName.trim()
+        if (trimmedPlayerName.isEmpty()) return
 
-        if (targetNames == null || !targetNames.contains(playerName)) return
+        val isTeamA = teamName.trim().equals(match?.teamA?.trim(), ignoreCase = true)
+        val targetNames = (if (isTeamA) teamANames else teamBNames) ?: return
 
-        targetNames.remove(playerName)
+        val removeIdx = targetNames.indexOfFirst { it?.trim().equals(trimmedPlayerName, ignoreCase = true) }
+        if (removeIdx == -1) return
+
+        val activeStrikerName = (if (SuperOverHelper.state.isSuperOverActive) SuperOverHelper.state.superOverStriker?.name else striker?.name)?.trim()
+        val activeNonStrikerName = (if (SuperOverHelper.state.isSuperOverActive) SuperOverHelper.state.superOverNonStriker?.name else nonStriker?.name)?.trim()
+        val activeBowlerName = (if (SuperOverHelper.state.isSuperOverActive) SuperOverHelper.state.superOverBowler?.name else bowler?.name)?.trim()
+        val isActive = trimmedPlayerName.equals(activeStrikerName, ignoreCase = true) ||
+            trimmedPlayerName.equals(activeNonStrikerName, ignoreCase = true) ||
+            trimmedPlayerName.equals(activeBowlerName, ignoreCase = true)
+
+        if (isActive || hasPlayerBattedOrBowled(trimmedPlayerName)) {
+            Toast.makeText(this, "$trimmedPlayerName has already participated (bat/bowl) and cannot be removed.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val removedName = targetNames.removeAt(removeIdx) ?: trimmedPlayerName
+
+        // Clean up zero-stat cache entries so uninvolved removed players don't leave phantom 0-stat rows.
+        // Keep entries if they have fielding stats (catches/stumpings/runOuts) so StatsRecalculator retains their ID.
+        val cacheKey = playerStatCache.keys.firstOrNull { it?.trim().equals(trimmedPlayerName, ignoreCase = true) }
+        val cachedPlayer = cacheKey?.let { playerStatCache[it] }
+        val hasFieldingStats = cachedPlayer != null && (cachedPlayer.catches > 0 || cachedPlayer.stumpings > 0 || cachedPlayer.runOuts > 0)
+        if (!hasFieldingStats) {
+            if (cacheKey != null) playerStatCache.remove(cacheKey)
+            nameToIdMap.keys.filter { it?.trim().equals(trimmedPlayerName, ignoreCase = true) }.forEach { nameToIdMap.remove(it) }
+            photoMap.keys.filter { it?.trim().equals(trimmedPlayerName, ignoreCase = true) }.forEach { photoMap.remove(it) }
+        }
 
         // DYNAMIC SQUAD SIZE & MAX WICKETS RECALCULATION
-        val activeCnt = targetNames.filterNotNull().distinct().size
+        val activeCnt = targetNames.filterNotNull().map { it.trim() }.distinct().size
         if (isTeamA) {
             match?.teamAPlayerCount = activeCnt
         } else {
@@ -4956,15 +5392,22 @@ class MainActivity : BaseActivity(), ScoringProvider {
         }
 
         match?.currentInnings?.let { currInnings ->
-            if (currInnings.battingTeam == teamName) {
-                val newMaxWickets = if (ruleEveryPlayerBats) activeCnt else maxOf(1, activeCnt - 1)
-                currInnings.maxWickets = newMaxWickets
+            if (currInnings.battingTeam?.trim().equals(teamName.trim(), ignoreCase = true)) {
+                val newMaxWickets = if (SuperOverHelper.state.isSuperOverActive) {
+                    SuperOverHelper.computeSuperOverMaxWickets(
+                        SuperOverHelper.getEligibleBatterCount(targetNames),
+                        ruleEveryPlayerBats
+                    )
+                } else {
+                    if (ruleEveryPlayerBats) activeCnt else maxOf(1, activeCnt - 1)
+                }
+                currInnings.maxWickets = maxOf(currInnings.totalWickets, newMaxWickets)
             }
         }
 
-        val msg = "$playerName was removed from $teamName mid-match"
+        val msg = "$removedName was removed from $teamName mid-match"
         match?.currentInnings?.addCommentary("FACT", msg, null, "SQUAD_FACT")
-        match?.currentInnings?.commentary?.get(0)?.let { commentary.add(0, it) }
+        match?.currentInnings?.commentary?.firstOrNull()?.let { commentary.add(0, it) }
         viewModel?.updateCommentary(commentary)
 
         saveMatchToDatabase(isFinished, isAbandoned, isLive = true)
@@ -5182,7 +5625,7 @@ class MainActivity : BaseActivity(), ScoringProvider {
                     return
                 }
 
-                val isHeader = text.contains("FIRST INNINGS") || text.contains("SECOND INNINGS") || text.contains("MATCH OVER")
+                val isHeader = text.contains("FIRST INNINGS") || text.contains("SECOND INNINGS") || text.contains("SUPER OVER") || text.contains("MATCH OVER")
                 
                 if (isHeader) {
                     standard.layoutInningsHeader?.visibility = View.VISIBLE
@@ -5210,6 +5653,18 @@ class MainActivity : BaseActivity(), ScoringProvider {
                             standard.ivFactIcon?.setImageResource(R.drawable.ic_info)
                             standard.tvFactTag?.text = "MATCH START"
                             val formatted = text.replace("Match Started", "<b>Match Started</b>")
+                            standard.tvFactText?.text = fromHtml(formatted)
+                        }
+                        text.contains("bats first", ignoreCase = true) && text.contains("Rules:", ignoreCase = true) -> {
+                            standard.ivFactIcon?.setImageResource(R.drawable.ic_info)
+                            standard.tvFactTag?.text = "SUPER OVER RULES"
+                            val clean = text.replace("<b>", "").replace("</b>", "")
+                            val formatted = if (clean.contains(" bats first")) {
+                                val parts = clean.split(" bats first", limit = 2)
+                                "<b>${parts[0].trim()}</b> bats first${parts[1]}"
+                            } else {
+                                clean
+                            }
                             standard.tvFactText?.text = fromHtml(formatted)
                         }
                         text.contains("scored", ignoreCase = true) && text.contains("Runs", ignoreCase = true) -> {
@@ -5528,7 +5983,7 @@ class MainActivity : BaseActivity(), ScoringProvider {
                         else -> {
                             standard.ivFactIcon?.setImageResource(R.drawable.ic_info)
                             standard.tvFactTag?.text = "MATCH FACT"
-                            standard.tvFactText?.text = text
+                            standard.tvFactText?.text = fromHtml(text)
                         }
                     }
                 }
@@ -5619,7 +6074,15 @@ class MainActivity : BaseActivity(), ScoringProvider {
                         formattedLines.add("$formattedPlayers$formattedOutcome")
                     }
                 } else {
-                    formattedLines.add(line)
+                    var sanitizedLine = line
+                    if (sanitizedLine.contains("local_")) {
+                        val firstLine = lines.getOrNull(0) ?: ""
+                        val bowlerFromFirstLine = if (firstLine.contains(" to ")) firstLine.substringBefore(" to ").trim() else null
+                        if (bowlerFromFirstLine != null) {
+                            sanitizedLine = sanitizedLine.replace(Regex("local_[a-f0-9\\-]+"), bowlerFromFirstLine)
+                        }
+                    }
+                    formattedLines.add(sanitizedLine)
                 }
             }
 

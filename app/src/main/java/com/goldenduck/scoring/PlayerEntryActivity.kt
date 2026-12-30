@@ -416,7 +416,7 @@ class PlayerEntryActivity : BaseActivity() {
                 for (p in selectedPlayers) {
                     if (!isDuplicatePlayer(p.id, p.name, p.jerseyNumber)) {
                         val resolvedPhoto = p.photoUri.takeIf { !it.isNullOrBlank() } ?: p.photoUrl
-                        val temp = TempPlayer(p.id, p.name, p.jerseyNumber, resolvedPhoto)
+                        val temp = TempPlayer(p.id, p.name, p.jerseyNumber, resolvedPhoto, p.lastSyncedAt)
                         targetList.add(temp)
                         renderPlayerCard(targetContainer, temp, targetList)
                     }
@@ -589,8 +589,16 @@ class PlayerEntryActivity : BaseActivity() {
             val photoTarget = p.photoUri.takeIf { !it.isNullOrBlank() } ?: p.photoUrl ?: ""
             if (photoTarget.isNotEmpty()) {
                 try {
+                    val cleanPath = photoTarget.removePrefix("file://")
+                    val sig = if (cleanPath.startsWith("/")) {
+                        val f = File(cleanPath)
+                        if (f.exists()) "${p.id}_${f.lastModified()}_${f.length()}" else "${p.id}_${p.lastSyncedAt}_${photoTarget.hashCode()}"
+                    } else {
+                        "${p.id}_${p.lastSyncedAt}_${photoTarget.hashCode()}"
+                    }
                     Glide.with(holder.itemView.context)
                         .load(photoTarget)
+                        .signature(com.bumptech.glide.signature.ObjectKey(sig))
                         .placeholder(R.drawable.ic_person_placeholder)
                         .error(R.drawable.ic_person_placeholder)
                         .into(holder.ivPhoto)
@@ -758,7 +766,7 @@ class PlayerEntryActivity : BaseActivity() {
                                         return@runOnUiThread
                                     }
 
-                                    val player = TempPlayer(finalEntity.id, finalEntity.name, finalEntity.jerseyNumber, resolvedPhoto)
+                                    val player = TempPlayer(finalEntity.id, finalEntity.name, finalEntity.jerseyNumber, resolvedPhoto, finalEntity.lastSyncedAt)
                                     playerList.add(player)
                                     renderPlayerCard(container, player, playerList)
 
@@ -802,7 +810,7 @@ class PlayerEntryActivity : BaseActivity() {
                         return@runOnUiThread
                     }
 
-                    val player = TempPlayer(finalEntity.id, finalEntity.name, finalEntity.jerseyNumber, resolvedPhoto)
+                    val player = TempPlayer(finalEntity.id, finalEntity.name, finalEntity.jerseyNumber, resolvedPhoto, finalEntity.lastSyncedAt)
                     playerList.add(player)
                     renderPlayerCard(container, player, playerList)
 
@@ -829,9 +837,9 @@ class PlayerEntryActivity : BaseActivity() {
             val cleanPath = photoUri.removePrefix("file://")
             val sig = if (cleanPath.startsWith("/")) {
                 val f = File(cleanPath)
-                if (f.exists()) "${player.id}_${f.lastModified()}_${f.length()}" else "${player.id}_${photoUri.hashCode()}"
+                if (f.exists()) "${player.id}_${f.lastModified()}_${f.length()}" else "${player.id}_${player.lastSyncedAt}_${photoUri.hashCode()}"
             } else {
-                "${player.id}_${photoUri.hashCode()}"
+                "${player.id}_${player.lastSyncedAt}_${photoUri.hashCode()}"
             }
             Glide.with(this)
                 .load(photoUri)
@@ -954,7 +962,7 @@ class PlayerEntryActivity : BaseActivity() {
         return File.createTempFile("PLAYER_${stamp}_", ".jpg", dir)
     }
 
-    internal class TempPlayer(val id: String?, val name: String?, val jersey: String?, val photoUri: String?)
+    internal class TempPlayer(val id: String?, val name: String?, val jersey: String?, val photoUri: String?, val lastSyncedAt: Long = 0L)
 
     companion object {
         private const val PERM_CAMERA = 2001

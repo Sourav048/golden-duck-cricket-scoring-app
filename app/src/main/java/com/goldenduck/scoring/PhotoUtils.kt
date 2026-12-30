@@ -291,4 +291,134 @@ object PhotoUtils {
         val file = File(path)
         return file.exists() && file.isFile
     }
+
+    /**
+     * Propagates an updated player photo across all local player entities sharing the same
+     * identity (matching globalId or player name), updates match photo maps, and syncs to cloud.
+     */
+    fun propagatePlayerPhoto(context: Context, player: PlayerEntity, newPhotoUri: String) {
+        val appContext = context.applicationContext
+        AppDatabase.ioExecutor.execute {
+            try {
+                val db = AppDatabase.getInstance(appContext)
+                val timestamp = System.currentTimeMillis()
+                player.photoUri = newPhotoUri
+                player.lastSyncedAt = timestamp
+                db.playerDao().updatePlayer(player)
+
+                val globalId = player.globalId
+                val trimmedName = player.name.trim()
+
+                // 1. Update all matching player entities in local SQLite across all gullies
+                val allPlayers = db.playerDao().getAllPlayers()?.filterNotNull() ?: emptyList()
+                for (p in allPlayers) {
+                    val matchesGlobal = !globalId.isNullOrBlank() && p.globalId == globalId
+                    val matchesName = p.name.trim().equals(trimmedName, ignoreCase = true)
+                    if ((matchesGlobal || matchesName) && p.id != player.id) {
+                        p.photoUri = newPhotoUri
+                        p.lastSyncedAt = timestamp
+                        if (p.globalId.isNullOrBlank() && !globalId.isNullOrBlank()) {
+                            p.globalId = globalId
+                        }
+                        db.playerDao().updatePlayer(p)
+                    }
+                }
+
+                // 2. Update photoMap in all matches involving this player
+                try {
+                    val allMatches = db.matchDao().getAllMatches()?.filterNotNull() ?: emptyList()
+                    for (m in allMatches) {
+                        val photoMap = m.photoMap?.toMutableMap() ?: mutableMapOf()
+                        val isInMatch = (m.teamANames?.any { it?.trim().equals(trimmedName, ignoreCase = true) } == true) ||
+                                        (m.teamBNames?.any { it?.trim().equals(trimmedName, ignoreCase = true) } == true) ||
+                                        (m.nameToIdMap?.containsKey(trimmedName) == true) ||
+                                        (m.playerOfTheMatchName?.trim().equals(trimmedName, ignoreCase = true))
+
+                        if (isInMatch) {
+                            photoMap[trimmedName] = newPhotoUri
+                            m.photoMap = photoMap
+                            db.matchDao().insertMatch(m)
+                        }
+                    }
+                } catch (e: Exception) {
+                    Log.e("PHOTO_UTILS", "Error updating match photoMap: ${e.message}")
+                }
+
+                // 3. Sync to Cloud (Gully + Global Player directory)
+                GullySyncManager.syncPlayerToCloud(player.gullyId, player)
+
+                // 4. Invalidate rankings / stats cache
+                RankingRegistry.refresh(appContext, null)
+            } catch (e: Exception) {
+                Log.e("PHOTO_UTILS", "Failed to propagate player photo: ${e.message}", e)
+            }
+        }
+    }
+
+    /**
+     * Reconciles all local player photos across all gullies and ensures all local records
+     * for that identity point to the latest valid photo. Fast local database operation.
+     */
+    fun syncAllPlayerPhotos(context: Context): Boolean {
+        val appContext = context.applicationContext
+        var anyUpdated = false
+        try {
+            val db = AppDatabase.getInstance(appContext)
+            val allPlayers = db.playerDao().getAllPlayers()?.filterNotNull() ?: return false
+            if (allPlayers.isEmpty()) return false
+
+            // Reconcile across multiple gullies by name/globalId
+            val groups = allPlayers.groupBy { it.name.trim().lowercase() }
+
+            for ((_, group) in groups) {
+                if (group.size <= 1) continue
+
+                val bestPhotoPlayer = group.filter { p ->
+                    val uri = p.photoUri
+                    if (uri.isBlank()) false
+                    else {
+                        val clean = uri.removePrefix("file://")
+                        !clean.startsWith("/") || File(clean).exists()
+                    }
+                }.maxByOrNull { p ->
+                    val clean = p.photoUri.removePrefix("file://")
+                    val f = File(clean)
+                    val fileMod = if (f.exists()) f.lastModified() else 0L
+                    maxOf(p.lastSyncedAt, fileMod)
+                } ?: continue
+
+                val latestPhoto = bestPhotoPlayer.photoUri
+                if (latestPhoto.isBlank()) continue
+
+                val commonGlobalId = group.firstOrNull { !it.globalId.isNullOrBlank() }?.globalId
+
+                for (p in group) {
+                    val cleanPath = p.photoUri.removePrefix("file://")
+                    val isBroken = cleanPath.startsWith("/") && !File(cleanPath).exists()
+                    var changed = false
+
+                    if (p.photoUri != latestPhoto || isBroken) {
+                        p.photoUri = latestPhoto
+                        p.lastSyncedAt = maxOf(p.lastSyncedAt, bestPhotoPlayer.lastSyncedAt, System.currentTimeMillis())
+                        changed = true
+                    }
+                    if (p.lastSyncedAt < bestPhotoPlayer.lastSyncedAt) {
+                        p.lastSyncedAt = bestPhotoPlayer.lastSyncedAt
+                        changed = true
+                    }
+                    if (p.globalId.isNullOrBlank() && !commonGlobalId.isNullOrBlank()) {
+                        p.globalId = commonGlobalId
+                        changed = true
+                    }
+                    if (changed) {
+                        db.playerDao().updatePlayer(p)
+                        anyUpdated = true
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("PHOTO_UTILS", "Failed to sync all player photos: ${e.message}", e)
+        }
+        return anyUpdated
+    }
 }

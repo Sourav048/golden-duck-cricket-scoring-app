@@ -43,6 +43,7 @@ class PlayerMatchStatEntity {
     var maidens: Int = 0
     var hattricks: Int = 0
     var sixesConceded: Int = 0
+    var foursConceded: Int = 0
     var dotBalls: Int = 0
     var widesConceded: Int = 0
     var noBallsConceded: Int = 0
@@ -75,6 +76,7 @@ class PlayerMatchStatEntity {
         p.maidens = maidens
         p.hattricks = hattricks
         p.sixesConceded = sixesConceded
+        p.foursConceded = foursConceded
         p.dotBalls = dotBalls
         p.widesConceded = widesConceded
         p.noBallsConceded = noBallsConceded
@@ -109,6 +111,7 @@ class PlayerMatchStatEntity {
             s.maidens = p.maidens
             s.hattricks = p.hattricks
             s.sixesConceded = p.sixesConceded
+            s.foursConceded = p.foursConceded
             s.dotBalls = p.dotBalls
             s.widesConceded = p.widesConceded
             s.noBallsConceded = p.noBallsConceded
